@@ -84,3 +84,5 @@ sources and filing it into a clean, scraper-friendly library. Everything persona
 - `references/quality-criteria.md` — how to judge quality (4K-restored/clean/10bit/HDR/bitrate).
 - `references/naming-and-structure.md` — scraper-friendly layout + Extras/.ignore.
 - `references/sources.md` — per-source quirks (Bilibili formats, Emby static stream, nyaa categories, netdisk).
+## 实战教训
+详见 [references/lessons-2026-12.md](references/lessons-2026-12.md)（nyaa镜像多题名/.torrent直取/subhd扫码门/TMDB web_extract/115 fs_files死路+挂载缓存假阳性/夸克撞名返回已有目录+无delete+rename需schema/B站多点抽帧干净度否决/弹幕cid链路/特殊字符路径引号）。
