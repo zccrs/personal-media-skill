@@ -1,0 +1,78 @@
+# personal-media configuration (TEMPLATE)
+# Copy to config.yaml and fill in your own values. config.yaml is git-ignored.
+# Nothing personal belongs in the published skill — only in config.yaml.
+
+# ---------------------------------------------------------------------------
+# VIDEO SOURCES — where to look for content. All are optional; an unavailable
+# source is skipped, never blocks a download.
+# ---------------------------------------------------------------------------
+sources:
+  bilibili:
+    enabled: true
+    cookies_file: "~/.bili-cookies.txt"   # Netscape format; VIP unlocks 4K/high-bitrate
+    danmaku: true                          # fetch danmaku XML (dandanplay protocol)
+    # quality reality: anonymous ~720p; logged-in 1080p standard; VIP 1080p-high/4K
+  emby:
+    enabled: true
+    optional: true                         # NEVER block downloads if unreachable
+    url: "https://your-emby.example.com"   # include port if non-standard
+    api_key: ""                            # preferred: dashboard -> API keys
+    username: ""                           # fallback: account auth
+    password: ""
+    client: "Emby Web"                     # client identity (some servers whitelist)
+    user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"
+    expires: ""                            # YYYY-MM-DD; after this date source is auto-disabled
+    proxy: ""                              # optional http proxy for public servers
+  nyaa:
+    enabled: true
+    base: "https://nyaa.si"
+    categories: { anime: "1_0", live_action: "4_0", all: "0_0" }
+  netdisk_shares:
+    enabled: true
+    aggregators: ["xiaokupan", "pansou"]   # public share-link search entrances
+
+# ---------------------------------------------------------------------------
+# STORAGE TARGETS — where finished files go. Tried in priority order.
+# ---------------------------------------------------------------------------
+storage:
+  priority: ["quark", "115"]               # first success wins; rest are fallback
+  quark:
+    cli: "~/.hermes/skills/quarkclouddrive/scripts/quark-drive.cjs"
+    base_dir: "/视频"                       # your cloud-drive media root
+  "115":
+    skill_dir: "~/.hermes/skills/115-netdisk"
+    base_dir: "/视频"
+  local_staging: "~/media-staging"          # temp download area, NOT a final target
+
+# ---------------------------------------------------------------------------
+# LIBRARY LAYOUT — scraper-friendly naming (Emby/Jellyfin/Infuse/Kodi).
+# ---------------------------------------------------------------------------
+library:
+  categories: ["电影", "电视剧", "动漫"]      # movies / tv / anime
+  movie_pattern: "{title} ({year}) {{tmdb-{tmdb_id}}}/{title} ({year}) {{tmdb-{tmdb_id}}}{ext}"
+  series_pattern: "{title} ({year}) {{tmdb-{tmdb_id}}}/Season {season:02d}/{title} S{season:02d}E{episode:02d}{ext}"
+  multi_episode: "{title} S{season:02d}E{ep_start:02d}-E{ep_end:02d}{ext}"
+  specials_season: 0                        # S00 for specials
+  extras_dir: "Extras"                      # bonus content (CDs/SPs/Scans/Menus/ISO)
+  ignore_file: ".ignore"                    # double insurance: Extras + .ignore => scraper skips
+  keep_attachments: ["nfo", "poster", "fanart", "subtitles", "danmaku", "fonts"]
+
+# ---------------------------------------------------------------------------
+# QUALITY PREFERENCES — pick the best across all sources.
+# ---------------------------------------------------------------------------
+quality:
+  prefer_4k_restored: true                  # 4K restoration/remaster first ...
+  require_clean: true                       # ... but must be clean (no ads/watermarks)
+  anime_prefer_10bit: true                  # anime: HEVC 10bit / Ma10p preferred
+  prefer_chinese_subs: true                 # Chinese subs beat raw size
+  highest_bitrate_tiebreak: true
+  trusted_groups: ["VCB-Studio", "喵萌奶茶屋", "LoliHouse", "EMBER", "LostYears", "Trix"]
+  reject_tags: ["VOSTFR", "ads", "watermark", "CAM", "TS"]
+
+# ---------------------------------------------------------------------------
+# SAFETY — no permanent deletion; everything goes to a recycle folder.
+# ---------------------------------------------------------------------------
+recycle:
+  enabled: true
+  dir: "/回收站"                             # same drive; batch subfolder per operation
+  permanent_delete_requires_confirmation: true

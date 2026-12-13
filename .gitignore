@@ -1,0 +1,16 @@
+# Personal config & secrets — NEVER commit
+config.yaml
+*.cookies
+*.cookie
+*bili-cookies*
+*115-cookies*
+emby_token.json
+*.token
+sessions.json
+*.log
+__pycache__/
+*.pyc
+browse/
+downloads/
+staging/
+.venv/
