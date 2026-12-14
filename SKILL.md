@@ -40,8 +40,12 @@ sources and filing it into a clean, scraper-friendly library. Everything persona
 4. **Verify (red line):** `ffprobe` resolution/codec/bitrate/duration; BT piece hashes;
    read back the storage target and compare byte counts. Size alone is NOT proof.
 5. **Organize** (`scripts/organize.py`) into the configured layout:
-   - Movie: `Title (Year) {tmdb-ID}/Title (Year) {tmdb-ID}.ext`
-   - Series: `Title (Year) {tmdb-ID}/Season NN/Title SNNENN.ext`
+   - Movie: `Title (Year)/Title (Year).ext` — **no `{tmdb-ID}` in a movie folder name**;
+     it splits multi-version movies into separate entries. Put the id in `movie.nfo`.
+   - Series: `Title (Year) {tmdb-ID}/Season NN/Title SNNENN.ext` (id suffix is fine here —
+     multi-version lives inside `Season NN`, which has no suffix).
+   - **Multi-version** (same film, different fansub/quality): one clean folder, files named
+     `Title (Year) - 版本名.ext`. No leftover subfolders. See references/jellyfin-serving.md.
    - **Bonus content** (CDs / SPs / Scans / Menus / ISO / NCOP / NCED) → `Extras/` +
      a `.ignore` file (**double insurance**: Emby/Jellyfin/Kodi skip the whole folder).
      Bonus content is **NOT** given episode numbers.
@@ -79,6 +83,30 @@ sources and filing it into a clean, scraper-friendly library. Everything persona
 - `scripts/verify_sub.py` — subtitle line count / timeline / first-last dialogue check.
 - `scripts/torrent2magnet.py` — .torrent → infohash/magnet/file list.
 - `scripts/fetch_danmaku.py` — Bilibili danmaku XML (dandanplay protocol).
+- `scripts/danmaku_plan.py` + `scripts/danmaku_apply.py` — map Bilibili seasons to local
+  videos, merge 上/下 parts with time offsets, write same-name `.xml`, read back to verify.
+- `scripts/jellyfin_client.py` — Jellyfin API (auth, **userId-aware** queries, refresh).
+- `scripts/jellyfin_sync.py` — one-shot hook: refresh → wait → danmaku scan → rebuild
+  season collections. `--name` / `--all --quiet` / `--collections-only`.
+
+## Serving the library to players (Jellyfin)
+Hand the organized netdisk folders to **one self-hosted Jellyfin** so every client
+(SenPlayer / Infuse / official apps) reads the server instead of rescanning directories.
+Server-side `MediaSources` gives **version/fansub switching for all clients**, plus
+native Favorites, Boxset collections (quarterly season packs), Chinese-title search,
+and danmaku via `cxfksword/jellyfin-plugin-danmu`.
+
+Non-negotiables (all learned the hard way — full detail in
+[references/jellyfin-serving.md](references/jellyfin-serving.md)):
+- Reach it over the **internal app domain**, not the SSO-fronted public URL.
+- **API keys carry no user context** ⇒ every `/Items` query needs `userId=`.
+- Resolve media paths from the **server's** view (`/Environment/Drives`), never assume.
+- Disable "save metadata to media folders" and real-time monitoring; netdisk FUSE has
+  no reliable inotify ⇒ **refresh via API** (`jellyfin_sync.py`) after every upload.
+- Danmaku: prefer fetching it yourself and writing same-name `.xml`; the plugin reads
+  local XML. Turn off `EnableEpisodeCountSame` or multi-season shows silently get none.
+- Never match Specials by episode number — name-only, or you attach main-story danmaku
+  to the wrong bonus episode.
 
 ## References
 - `references/quality-criteria.md` — how to judge quality (4K-restored/clean/10bit/HDR/bitrate).
