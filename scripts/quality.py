@@ -41,9 +41,14 @@ def _pixels(c):
 def is_rejected(c, prefs):
     tags = " ".join(str(c.get(k, "")) for k in ("group", "title", "tags", "release")).lower()
     for bad in prefs.get("reject_tags", []):
-        if bad.lower() in tags:
+        b = bad.lower()
+        # 词边界匹配，否则短标签会误杀正常词：
+        #   "TS" 命中 "sweeTSu b"（SweetSub 是知名字幕组）
+        #   "ads" 命中 "downloADS"
+        # 仍要拦住 CAMRip / TSRip 这类复合词，故允许 rip/src 后缀。
+        if re.search(r"(?<![a-z0-9])" + re.escape(b) + r"(?:rip|src)?(?![a-z0-9])", tags):
             # VOSTFR only rejected when chinese subs preferred and none present
-            if bad.lower() == "vostfr" and c.get("chinese_subs"):
+            if b == "vostfr" and c.get("chinese_subs"):
                 continue
             return True
     if prefs.get("require_clean", True) and c.get("clean") is False:

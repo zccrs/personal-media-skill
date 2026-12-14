@@ -48,21 +48,36 @@ def opener():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--series-dir", required=True)
-    ap.add_argument("--season", action="append", required=True,
-                    help="本地季号:B站season_id[+集号偏移]，如 2:36429+13 表示B站第1集对应本地E14")
+    ap.add_argument("--season", action="append", default=[],
+                    help="本地季号:B站番剧season_id[+集号偏移]，如 2:36429+13")
+    ap.add_argument("--bv", action="append", default=[],
+                    help="本地季号:B站BV号[+集号偏移]（UP主投稿，正版下架时用）")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     op = opener()
 
     plan = []
-    for spec in a.season:
+    for kind, spec in [("ss", s) for s in a.season] + [("bv", s) for s in a.bv]:
         base, _, off = spec.partition("+")
         lidx, sid = base.split(":")
-        lidx, sid, epoff = int(lidx), int(sid), int(off or 0)
-        res = json.loads(op.open(
-            f"https://api.bilibili.com/pgc/view/web/season?season_id={sid}",
-            timeout=30).read()).get("result") or {}
-        beps = res.get("episodes") or []
+        lidx, epoff = int(lidx), int(off or 0)
+        if kind == "ss":
+            res = json.loads(op.open(
+                f"https://api.bilibili.com/pgc/view/web/season?season_id={sid}",
+                timeout=30).read()).get("result") or {}
+            beps = res.get("episodes") or []
+        else:
+            res = json.loads(op.open(
+                f"https://api.bilibili.com/x/web-interface/view?bvid={sid}",
+                timeout=30).read()).get("data") or {}
+            beps = []
+            for p in (res.get("pages") or []):
+                part = str(p.get("part") or "").strip()
+                m = re.match(r"^0*(\d+)", part)
+                beps.append({"title": m.group(1) if m else str(p["page"]),
+                             "cid": p["cid"],
+                             "duration": (p.get("duration") or 0) * 1000,
+                             "long_title": part})
         sdir = os.path.join(a.series_dir, "Specials" if lidx == 0 else f"Season {lidx:02d}")
         if not os.path.isdir(sdir):
             print(f"⚠️ 目录不存在: {sdir}")

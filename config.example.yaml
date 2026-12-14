@@ -42,6 +42,15 @@ storage:
   "115":
     skill_dir: "~/.hermes/skills/115-netdisk"
     base_dir: "/视频"
+    offline_cid: ""                         # REQUIRED for offline download: target folder id
+  # Offline (server-side) download is the DEFAULT channel — local BT on a cold
+  # torrent can crawl at 20 KiB/s (ETA hundreds of hours) while the netdisk
+  # finishes the same torrent in minutes.
+  # NOTE: Quark's official CLI has NO offline command (saveas/upload/download only),
+  # so offline currently lands on 115. Quark stays first choice for share-link saveas.
+  offline:
+    default: true
+    # trackers: [...]                       # optional extra public trackers
   local_staging: "~/media-staging"          # temp download area, NOT a final target
 
 # ---------------------------------------------------------------------------
@@ -49,11 +58,7 @@ storage:
 # ---------------------------------------------------------------------------
 library:
   categories: ["电影", "电视剧", "动漫"]      # movies / tv / anime
-  # ⚠️ NO {tmdb-ID} in a movie folder name — it splits multi-version movies into
-  # separate entries. The id goes in movie.nfo instead. Series folders keep the id.
-  movie_pattern: "{title} ({year})/{title} ({year}){ext}"
-  # multiple versions of the same film live in ONE clean folder:
-  movie_version_pattern: "{title} ({year}) - {version}{ext}"
+  movie_pattern: "{title} ({year}) {{tmdb-{tmdb_id}}}/{title} ({year}) {{tmdb-{tmdb_id}}}{ext}"
   series_pattern: "{title} ({year}) {{tmdb-{tmdb_id}}}/Season {season:02d}/{title} S{season:02d}E{episode:02d}{ext}"
   multi_episode: "{title} S{season:02d}E{ep_start:02d}-E{ep_end:02d}{ext}"
   specials_season: 0                        # S00 for specials
@@ -66,10 +71,7 @@ library:
 # ---------------------------------------------------------------------------
 quality:
   prefer_4k_restored: true                  # 4K restoration/remaster first ...
-  require_clean: true                       # ... prefer clean (no ads/watermarks)
-  allow_watermarked_4k_fallback: true        # if no clean 1080p-10bit+ exists, a
-                                            # watermarked 4K remaster is acceptable
-                                            # PROVIDED the runtime matches the work
+  require_clean: true                       # ... but must be clean (no ads/watermarks)
   anime_prefer_10bit: true                  # anime: HEVC 10bit / Ma10p preferred
   prefer_chinese_subs: true                 # Chinese subs beat raw size
   highest_bitrate_tiebreak: true
@@ -83,43 +85,3 @@ recycle:
   enabled: true
   dir: "/回收站"                             # same drive; batch subfolder per operation
   permanent_delete_requires_confirmation: true
-
-# ---------------------------------------------------------------------------
-# MEDIA SERVER — hand the organized library to ONE self-hosted Jellyfin so every
-# player (SenPlayer / Infuse / official apps) reads the server instead of
-# rescanning directories. Gives all clients: version/fansub switching, favorites,
-# quarterly season collections, Chinese-title search, danmaku.
-# See references/jellyfin-serving.md for the full setup + pitfalls.
-# ---------------------------------------------------------------------------
-jellyfin:
-  enabled: true
-  # Use the INTERNAL app address, not an SSO-fronted public URL (API returns 401 there).
-  base_url: "http://jellyfin.internal.example:8096"
-  external_url: ""            # optional public URL with a REAL cert (SenPlayer rejects self-signed)
-  api_key: ""                 # dashboard -> API keys. NOTE: API keys carry no user
-                              # context, so every /Items query must pass userId=.
-  username: ""                # only used to resolve a userId for queries
-  libraries:
-    - { name: "动漫", type: tvshows, path: "/media/anime" }   # paths as the SERVER sees them
-    - { name: "电影", type: movies,  path: "/media/movies" }
-    - { name: "电视剧", type: tvshows, path: "/media/tv" }
-  harden:
-    save_metadata_to_media_folders: false   # never write NFO/images into the user's drive
-    real_time_monitoring: false             # netdisk FUSE has no reliable inotify
-    prefer_local_nfo: true
-    prefer_direct_play: true                # disable transcoding
-  danmu_plugin:
-    enabled: true
-    version: "2.2.0.0"                      # targetAbi 10.9 -> Jellyfin 10.10.x
-    # containers often cannot reach GitHub; use a mirror prefix for the manifest
-    manifest: "https://ghfast.top/https://github.com/cxfksword/jellyfin-plugin-danmu/releases/download/manifest/manifest.json"
-    enable_episode_count_same: false        # true = requires exact episode-count match
-                                            # -> multi-season shows silently get NO danmaku
-  refresh:
-    # netdisk FUSE has no inotify => refresh via API after every upload
-    hook: "scripts/jellyfin_sync.py"        # --name <title> | --all --quiet
-    daily_full_scan: "30 4 * * *"           # safety net; silent when nothing changed
-  collections:
-    seasonal_packs: true                    # Boxset per broadcast quarter
-    quarter_months: [1, 4, 7, 10]           # Jan/Apr/Jul/Oct anime seasons
-    name_pattern: "{year}年{month}月新番"

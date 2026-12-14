@@ -14,6 +14,7 @@ plan.json 格式（每项一个视频）：
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.request
@@ -46,6 +47,36 @@ def body(xml):
     return re.findall(r"<d p=\"[^\"]+\">.*?</d>", xml, re.S)
 
 
+def video_duration(path):
+    """本地视频真实时长（秒）；取不到返回 0 表示不裁剪。"""
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=nw=1:nk=1", path],
+            capture_output=True, text=True, timeout=120)
+        return float(r.stdout.strip())
+    except Exception:
+        return 0.0
+
+
+def trim(ds, limit):
+    """裁掉超出片长的尾部弹幕。
+
+    B站UP主投稿常在正片后接片尾填充/预告，分P声明时长远大于正片；
+    直接落盘会让播放器时间轴出现"正片结束后还在飘弹幕"的噪声。
+    注意：这不代表弹幕整体偏移——判偏移要看弹幕密集区是否覆盖 0~片长。
+    """
+    if limit <= 0:
+        return ds, 0
+    keep = []
+    for d in ds:
+        m = re.match(r'<d p="([0-9.]+),', d)
+        if m and float(m.group(1)) > limit:
+            continue
+        keep.append(d)
+    return keep, len(ds) - len(keep)
+
+
 def main():
     plan_file = sys.argv[1]
     dry = "--dry-run" in sys.argv
@@ -72,10 +103,18 @@ def main():
             print(f"  ⚠️ 无弹幕: {os.path.basename(video)[:50]}")
             fail += 1
             continue
+        cut = 0
+        if "--no-trim" not in sys.argv:
+            merged, cut = trim(merged, video_duration(video))
+            if not merged:
+                print(f"  ⚠️ 裁剪后为空（时间轴不匹配？）: {os.path.basename(video)[:44]}")
+                fail += 1
+                continue
         out = '<?xml version="1.0" encoding="UTF-8"?>\n<i>\n' + "\n".join(merged) + "\n</i>\n"
         dst = base + ".xml"
+        ctag = f"(裁尾{cut})" if cut else ""
         if dry:
-            print(f"  [dry] {len(merged)}条 → {os.path.basename(dst)[:56]}")
+            print(f"  [dry] {len(merged)}条{ctag} → {os.path.basename(dst)[:56]}")
             ok += 1
             continue
         try:
@@ -84,7 +123,7 @@ def main():
             back = open(dst, encoding="utf-8").read()
             good = back.count("<d p=") == len(merged) and len(back) == len(out)
             tag = "(合并%d段)" % len(item["parts"]) if len(item["parts"]) > 1 else ""
-            print(f"  {'✅' if good else '⚠️'} {len(merged):5d}条{tag} {os.path.basename(dst)[:52]}")
+            print(f"  {'✅' if good else '⚠️'} {len(merged):5d}条{tag}{ctag} {os.path.basename(dst)[:52]}")
             ok += good
             fail += (not good)
         except Exception as ex:

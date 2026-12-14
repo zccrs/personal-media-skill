@@ -114,3 +114,169 @@ Non-negotiables (all learned the hard way — full detail in
 - `references/sources.md` — per-source quirks (Bilibili formats, Emby static stream, nyaa categories, netdisk).
 ## 实战教训
 详见 [references/lessons-2026-12.md](references/lessons-2026-12.md)（nyaa镜像多题名/.torrent直取/subhd扫码门/TMDB web_extract/115 fs_files死路+挂载缓存假阳性/夸克撞名返回已有目录+无delete+rename需schema/B站多点抽帧干净度否决/弹幕cid链路/特殊字符路径引号）。
+
+## ★ 元数据本地化（分清两种库，别一律上 strm）
+完整做法与踩坑见 [references/local-metadata-strm.md](references/local-metadata-strm.md)，要点：
+- 🔴🔴 **Jellyfin 的 strm 只认远程 URL，不认文件系统路径**。写网盘/本地路径会被
+  `Ignoring invalid or non-remote .strm path` 直接忽略，`PlaybackInfo` 里
+  `Size` 是 strm 文件自身大小、`RunTimeTicks=None` ⇒ **根本不能播**。
+- ⇒ **已有真实视频的库（动漫/剧/电影）库路径直接指网盘目录，不用 strm**；
+  本地化只适用于**未下载的展示目录**（成千 nfo/strm 不再反复读网盘）。
+- ⇒ 真要用 strm 播，必须有 **HTTP 文件服务**（AList/小雅/nginx）提供 URL。
+- `/lzcapp/document` **根是本地盘**，只有 `.remotefs/` 是远程挂载。
+- 用 `GET /Environment/DirectoryContents?Path=…` 问 **Jellyfin 自己**能读什么；
+  它的路径比 agent 侧**多一层用户名目录**，且**返回的是列表不是 `{Items:[]}`**。
+- 切库路径：`POST /Library/VirtualFolders/Paths` 的 **body 必须带 `Name`，且 body 的 Name
+  才是目标库**（写错会静默加到别的库，返 204）；先加后删，全库回读 `Locations`。
+- 本地 nfo 的标题/简介取 **Jellyfin 当前值**，否则会把已中文化的标题改回英文。
+- 🔴 **换库路径会清空所有合集引用**（条目 ID 重建）⇒ 建组必须按名字重新解析 ID。
+- ⭐ **多版本必须两个文件在同一个 Season 文件夹**，命名 `<剧名> - S02E01 - <版本标签>.mkv`；
+  跟网盘无关，跟 strm 无关。跳盘时用 **115 离线把另一版也拉到同一目录**（100 秒级），
+  比跳盘搬运快得多。每版各配同名弹幕 `.xml`。
+- ⚠️ 115 离线**不会落到指定 cid**，会自建目录 ⇒ 完成后必须 `fs_rename` + `fs_move` 归位并回读。
+
+### 🔴🔴 115 离线归位的三个必踩坑（全部实测）
+1. **完成判据只认 `status == 2`（下载成功）＋ `pick_code` 非空，`percentDone` 不可信。**
+   实测秒传/收尾任务 `status_text=下载成功`、`pick_code` 已有效，
+   但 `percentDone` 仍是 **99 甚至 0** ⇒ 拿它当门槛会把已下完的任务**永远挂起**。
+2. **`fs_search` 对目录项返回的 `cid` 是它自己的 id**（只有**文件**项的 cid 才是父目录）
+   ⇒ 不能用 `cid == base` 判「是否直接在库根下」，否则把所有剧目录全误排除，
+   于是「按 tmdb 找已有目录」失效、建出**英文名重复目录**
+   （`Blue Box Season 2 (2026){tmdb-207347}` vs `青之箱 (2024){tmdb-207347}`）。
+   正确：按 `{tmdb-ID}` 匹配目录名，多命中**优先中文名**并排除回收站 cid。
+3. **`fs_search` 对刚改名的文件有索引延迟** ⇒ 回读会返回空、误判归位失败。
+   搜索词还**不能带 `[`** 等符号（用「剧名 - SxxExx」）。
+   铁律：搜索重试 3 次仍缺，就用 **agent 侧挂载路径**做权威核对（即时、字节精确）：
+   `/lzcapp/document/.remotefs/115-115-cloud-drive/<库路径>/<剧目录>/Season NN/`。
+   ⚠️ 路径视角：`/lzcapp/media/RemoteFS/<user>/...` 是 **Jellyfin 容器内**视角，
+   agent 侧是 `/lzcapp/document/.remotefs/...`，JF 的 Path 多一层 `<user>` 要去掉。
+4. **重复目录合并而非删除**：把英文目录里的剧集 `fs_move`＋`fs_rename` 进中文目录，
+   逐条回读通过后，**空壳目录移进回收站**（`3583216691355584212`），绝不删。
+- 蜜柑 RSS **没有磁力**，只有 `.torrent` 直链；标题里 `&` 是 HTML 转义的，匹配前要 unescape。
+- 蜜柑常用**全系列绝对集号**，换算季内集号要减去前一季集数。
+- `旧版…(待清理)` 目录是汰汰片源，**不是可选版本**。
+- 🔴 判能否播只认 `PlaybackInfo` 的 `SupportsDirectPlay/DirectStream` + 真实 `RunTimeTicks`；
+  光看目标文件存在、或 `Transcode=True`，都不证明能播。测试用的 DeviceProfile 要声明
+  编解码器与转码档，否则会假阴。
+- 🔴🔴 **DeviceProfile 的 `SubtitleProfiles` 必须把 `ass`/`ssa` 声明为 `Method:"Embed"`**
+  （客户端原生渲染）。只写 `Encode` ＝告诉服务端「字幕必须烧制」⇒ **所有内封 ASS 的
+  字幕组压制版全部 `DirectPlay=False`**，而 mov / 无字幕的 mkv 却正常 ——
+  极易误判成「网盘坏了 / 文件坏了」。实测：修正前 动漫4/8 电影3/8 115动漫2/8，
+  补 `Embed` 后 **全部 8/8、7/7，零失败**。辨别特征：`DP=False` 但 `RunTimeTicks`
+  与 `Size` 都是真实值 ⇒ 文件没问题，是 profile 声明问题。
+  `DirectPlayProfiles` 索性不写 VideoCodec/AudioCodec（空＝全接受）最稳。
+- 远程挂载会自己掉（agent 侧 `ls` 也空），此时加网盘路径返 404；不是自己改坏了。
+
+## 🔴 扫库卡顿的头号元凶：弹幕插件的自动联网搜索
+扫库慢得离谱时，**先读服务端日志尾部按组件计数**，不要一上来就怪网盘：
+```
+GET /System/Logs/Log?name=log_YYYYMMDD.log   头 Range: bytes=-400000
+```
+（Range 必带，否则 `IncompleteRead`；认证用客户端自己的 `Authorization: MediaBrowser …, Token=`）
+实测：40 万字节里 **33,306 行**都是 `Jellyfin.Plugin.Danmu.LibraryManagerEventsHelper`，
+内容是 `api接口触发风控，中止执行` + `HTTP 412` + `BilibiliApi.SearchAsync` ——
+插件在给**每部新番挨个搜 B站**，被风控挡住后反复重试，把扫库拖死。
+修法（`POST /Plugins/{id}/Configuration`，改前先 GET 全量再改再回读）：
+- `DownloadOption.EnableAutoDownload = False`
+- `Scrapers` 里除 bilibili 全部 `Enable=False`（优酷/爱奇艺/腾讯/芒果/人人对动漫无用）
+✅ 关掉后**本地同名 XML 照常供弹**（实测 7200/3600 条不变）——因为读本地 XML 与联网刮削是两条路。
+
+## 🔴 Jellyfin 会按 TMDB 去重，条目数 < 文件夹数是正常的
+同一部番若按不同来源标题建了多个文件夹（英文名 vs 中文名），Jellyfin 只展示一条：
+```
+Devils' Crest (隐) ↔ 恶魔纹章 (显)   同 tmdb 328010
+Welsh & Shedar(隐) ↔ 苍蓝传承 (显)   同 tmdb 335788
+```
+- ⇒ **不要拿「文件夹数」当扫库完工目标**，永远达不到，会白等到超时。
+  完工判据用「扫库任务 State==Idle」或「计数连续 4 轮不变」。
+- 诊断时注意：`/Items?IncludeItemTypes=Series&Recursive=true` **带 userId 与不带 userId
+  结果不同**（实测 162 vs 189）；被隐藏的不是丢了，用 `SearchTerm=` 能搜到，
+  `/Items/{id}/Ancestors` 也能证明它在库里。别误判成「没建出来」。
+- 同理，掉挂载的旧路径条目也会残留在 DB 里并被隐藏，挂载恢复后自愈。
+
+## ★ 国产动画的 AniList 标题是拼音，正确中文在 nfo 原名里
+`fetch_season_anime.py` 拿 AniList 的 `title.romaji`，国产番就是拼音：
+`Bai Ri Cheng Wang` / `Wanmei Shijie 7` / `Xi Yangyang Yu Hui Tailang …`
+而 `tvshow.nfo` 的 `<originaltitle>` 正是正确中文（百日成王 / 完美世界 第七季）。
+批量转中文的安全做法：取 originaltitle → **先剔除假名**（日文）→ **再剔除日文专用汉字**
+`戦殻隊闇譚禍機動絶…`（`BLEACH 千年血戦篇`、`攻殻機動隊`、`闇芝居`、`幼女戦記Ⅱ` 无假名但是日文）
+→ 剩下的才是简体中文，同步改**文件夹名 + nfo `<title>` + Jellyfin `Name`（并锁 Name）**。
+实测 103 部候选 → 35 部无假名 → **31 部真中文**，4 部日文汉字被正确剔除。
+去重认 id 时注意：自建 nfo 里存的是 **`uniqueid type="anilist"`，没有 tmdbid**，
+用 tmdb 正则去匹配会得 0 命中。
+
+## ⭐ 中文化的权威源是 Bangumi 的 name_cn，不是字形猜国别
+靠「剔除假名 + 剔除日文专用汉字」判 originaltitle 是不是中文，**一定会漏**
+（`組`/`島` 不在常见过滤表里 ⇒ `3年Z組銀八先生`、`淡島百景` 被误当中文）。
+正确做法：**Bangumi 搜索返回的 `name_cn` 就是权威中文名**，日文番也有正式中译：
+```
+Chibi Godzilla no Gyakushuu → 小哥斯拉的逆袭
+Dokodemo Makibao          → 热斗小马
+Duel Masters LOST …       → 决斗大师 LOST ～忘却的太阳～
+```
+搜索双关键词兜底：Jellyfin 当前名 → nfo `<originaltitle>`（中/日），命中率 30%→46%→67%。
+🔴 **建好合集之后不要再改文件夹名**：改路径会让 Jellyfin 重建条目 ID，
+**冲掉所有合集引用**。客户端看到的是条目 `Name`，文件夹名用户不可见 ⇒
+只改 **Jellyfin `Name` + nfo `<title>` + 锁 Name**，零风险。
+
+### 🔴🔴 批量改名必须「索引来自数据文件 + dry-run 逐条对照」，否则整批错位
+实测事故：助手**手工数打印出来的行**给译文编索引，漏掉一条刻意跳过的条目后
+**从第 16 位起整体错位一位**，把「赛博朋克：边缘行者」写到了 `Cosmo Samurai 2` 上、
+「和班上第二可爱的女生」写到了 `ChroNoiR Episode.0` 上，污染 150+ 条。
+铁律：
+1. **索引只能由脚本从数据文件 enumerate 打印**，绝不手工数行；
+2. 落地前**必须 dry-run 打印「原名 [年份] → 译名」逐条肉眼核对**是否同一部作品；
+3. **重名条目**（`BIRDIE WING` 两条、`TOMICA & TOM` 两条）靠**路径里的年份**区分季，
+   不能靠名字匹配；
+4. 回滚锚点＝**文件夹名去掉 ` (年份)`**（＝改动前的原始名，改名操作从不动它）。
+   受损条目用「当前 Name ∈ 我的译文集合」定位，再还原成文件夹名，然后重做。
+5. 假名校验正则写 `[\u3041-\u3096\u30a1-\u30fa]`，**不要用 `[\u3040-\u30ff]`**——
+   后者把中文也用的间隔号「・」(U+30FB) 误判成假名，会拒收「真・进化果实剧场」。
+6. 乐队/企划名（`BanG Dream!`、`D4DJ`、`hololiveERROR`、`FLCL`）**保留拉丁原名**，
+   中文圈本就这么叫，硬译反而错。
+
+### 🔴 jellyfin_client._req 的第 3 个位置参数是 body，不是 params
+`_req(method, path, body=None, ...)` —— GET 时传字典会被当 JSON body **整体忽略**，
+`ParentId` 失效 ⇒ 返回**根级系统文件夹**（`collections`/`Playlists`），
+于是「剩余非中文只有 1 条」这种假结论就出来了。
+**查询串必须 urlencode 后拼进 path**：`j._req("GET", "/Items?" + urlencode({...}))`。
+
+## ⭐ 评分源：mikanime 就是蜜柑，真评分在 Bangumi
+- **`mikanime.tv` == `mikanani.me` == 蜜柑计划**（同站备用域名，页面字节数几乎一致），
+  不是独立站点，**页面上没有评分**，只给一个 `bgm.tv/subject/<id>` 链接。
+- AniBT 只有 HTML 星标，无 API。
+- ⇒ 评分链路：**蜜柑提供 bgm_id → `GET https://api.bgmi.tv/v0/subjects/<id>` 取
+  `rating.score` / `rating.total`**（走实例代理 + 浏览器 UA）。无 bgm_id 时用
+  `POST /v0/search/subjects` body `{"keyword":名,"filter":{"type":[2]}}`。
+- 写进 Jellyfin 的 **`CommunityRating`**（float）；TMDB 对动漫的分普遍偏高，
+  实测 `Bartender 神之杯 7.3→6.3`、`BEASTARS FINAL 7.8→7.3` ⇒ 有 Bangumi 分就**覆盖**。
+- 限速 0.3s + 缓存 JSON，重跑只补新增。
+
+## 🔴 季度合集的计数与完整性
+- `ChildCount` 只数**直接子项**。嵌套结构下父组的直接子项是 7~8 个「周N更新」子组，
+  所以 `ChildCount=7` **不代表只有 7 部番**。数番剧必须
+  `GET /Items?userId=&ParentId=<boxset>&Recursive=true&IncludeItemTypes=Series`。
+- 只按「有更新日」建子组会**漏掉整季大部分番**（历史季度蜜柑没有更新日数据）⇒
+  必须按季度归属表把**整季全部**加进父组，更新日子组只是额外便利。
+- 跨季番同时进多个季度组是正常的 ⇒ 引用总数 > 实际部数（实测 2393 引用 / 2407 条目）。
+- 历史季度**没有更新日子组**（AniList 不给该字段），只有年份季度分组。
+
+## 🔴 intro-skipper：排除路径要跟着库路径走
+- `PathExclusions` 存的是**绝对路径**。库搬过家后旧排除项等于没排除 ⇒
+  插件会去分析点播目录里成千个**占位 strm**（分析不了，纯耗 CPU）。
+  改库路径后必须同步改 `PathExclusions`，写后回读。
+- **动漫关掉 `ScanPreview` / `ScanCommercial`**：压制版没有广告，预告检测极易误判
+  （实测 Re:Zero 新编集版出现 **29 分钟的「Preview」**）。保留
+  `ScanIntroduction` / `ScanCredits` / `ScanRecap`。
+- 片段字段名是 **`Type`**（不是 SegmentType），值 `Intro`/`Outro`/`Preview`/`Recap`。
+- 🔴 **两个读端点范围不同**：`/MediaSegments/{itemId}` 返回**全部**片段；
+  `/MediaSegmentsApi/{itemId}` 只返回**某 provider 的**片段 ⇒ 用后者会误判「已删除」。
+- **删除端点**：`DELETE /MediaSegmentsApi/{segmentId}?type=<Type>&itemId=<itemId>` → 200。
+  缺 `type`/`itemId` 返 400 校验错；`DELETE /MediaSegments/{segId}` 是 405。
+- 判功能可用要看真实视频的片段：实测 `和山田Lv999 S1E1 Intro 38-128s / Outro 1277-1367s`。
+
+## ⚠️ Jellyfin 返回的 Path 多一层用户名目录
+`/Items` 的 `Path` 形如 `/lzcapp/document/<user>/<共享目录>/…`，
+agent 侧真实路径是 `/lzcapp/document/<共享目录>/…`。
+拿 Path 直接 `os.path.isdir()` 会全部判 False（脚本静默跑空、计划数 0）⇒
+读写本地文件前先 `.replace("/lzcapp/document/<user>/", "/lzcapp/document/")`。
