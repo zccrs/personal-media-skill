@@ -4,9 +4,12 @@ User is quality-obsessed. Rank by measured facts, never by title adjectives.
 
 ## Preference order
 1. **Clean 4K restoration / remaster** — if a true 4K restored version exists, prefer it,
-   but it MUST be clean: no inserted ads, watermarks, or promo re-encodes. Verify by
-   sampling frames (look for watermarks/ads) and checking bitrate is plausible for 4K.
+   ideally clean (no inserted ads / promo re-encodes). Verify by sampling frames + plausible bitrate.
+   **FALLBACK (user 2026-12-14):** a 4K修复 **with a watermark IS acceptable** as long as the
+   **runtime/content is correct** — use it when **no 1080p 10bit-or-better** resource can be found.
+   Still REJECT 混剪 (mixed-cut with other content) / wrong-runtime versions regardless of watermark.
 2. **Anime 10bit** — HEVC Main10 / `Ma10p` / `x265 10bit`. Higher bit depth = fewer bands.
+   This is the primary target; watermarked 4K修复 only kicks in when no 1080p 10bit+ exists.
 3. **Chinese subtitles** — a slightly smaller release with Chinese subs beats a larger
    raw-size release without them (subs cost effort to find and may not match).
 4. **Trusted release group** — VCB-Studio, 喵萌奶茶屋, LoliHouse, EMBER, LostYears, Trix.
@@ -14,7 +17,9 @@ User is quality-obsessed. Rank by measured facts, never by title adjectives.
 5. **Resolution, then bitrate** (tiebreak). Same "1080p" can differ 40%+ in bitrate.
 
 ## Reject
-CAM / TS / ads / watermark / VOSTFR-only / unclean "4K restored" (upsampled then re-compressed).
+CAM / TS / inserted ads / VOSTFR-only / 混剪(mixed-cut) / wrong-runtime / upsampled-then-recompressed fake "4K".
+**Watermark alone is NOT a reject reason for a 4K修复 fallback** (user 2026-12-14) — acceptable when
+runtime is correct and no 1080p 10bit+ exists. Ads inserted INTO the video content still reject.
 
 ## Measure, don't trust labels
 - `yt-dlp -F <url>` for real Bilibili formats (anonymous ~720p; logged-in 1080p standard;

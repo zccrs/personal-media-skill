@@ -44,3 +44,14 @@
 - BT 真实进度看 `du -sh`；`.aria2` 存在 = 未下完；aria2 乱序 ⇒ 单集未下完不可 ffprobe；`--select-file` 可只取字幕/字体；补 tracker 提速。
 - 后台输出取 `cat ~/.hermes/logs/process-results/proc_<id>.json`；terminal 单次硬上限 ~420s；长任务 background=true + 短轮询；notify 省略。
 - 禁后台进程与改名脚本并发写同一 json。
+
+## 🔴 删除/移动作品目录的安全铁律（2026-12-14 误移事故）
+- **绝不拿 fs_search 模糊返回的第一个含 `{tmdb` 目录就 move**。fs_search 是模糊全局搜索，搜「人民的名义」会返回幼女战记/放学后失眠的你等无关作品。曾因此误把幼女战记+放学后失眠的你移进回收站（已立即还原回动漫库 pid=3582501226039739798）。
+- **move 前必须严格校验目录名包含目标作品关键词或精确 tmdb-ID**（人民的名义=tmdb-71100，药屋=tmdb-220542），双重判据命中才认；单集文件(含S0XE)与回收站内目录排除。
+- 115 `fs_move` 是**异步**的：连续 move 多个目录会报「移动[X]操作尚未执行完成，请稍后再试」，每次 move 间隔 ≥8s 并对失败重试。
+- 115 列目录 `fs_files` 与 webapi `/files` 均被阿里云 WAF 拦 **405**（死路）；`fs_search` 索引会**间歇抽风**（返回空/不全），取不到 cid 时挂自动重试 cron（scripts/delete_retry.py + wrapper，严格匹配版），索引恢复即完成，**只进回收站绝不永久删**。
+- 误移还原：`org115.move(cid, 原父目录cid)`，回读 `search` 确认 pid 回到原位才算成功。
+
+## 大批量补全（2026-12-14）
+- DBD-Raws 有 Re:Zero/鬼灭 全季+剧场版 **简繁外挂 HEVC-10bit BDRip 合集**（nyaa.si RSS 可查，id 在 `<guid>`/download 链接而非 view link）。鬼灭游郭篇无 DBD 中文合集 ⇒ 用 Erai-raws 多语字幕版。
+- ~186GiB 用 sequential aria2 队列（download_queue.sh，.done_<id> 标记）+ LLM 看门狗 cron 整理上传夸克（mapping.json 种子→作品）。aria2 falloc 预分配让 du 偏大，真实进度看日志百分比。
