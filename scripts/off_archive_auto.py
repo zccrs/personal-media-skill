@@ -152,7 +152,10 @@ for key, d, t in todo:
     cn = cn_name(reg, d, exist_name)
     folder = exist_name or (f"{cn} ({year})" + (f" {{tmdb-{tmdb}}}" if tmdb else ""))
     tag = "LoliHouse] 1080p HEVC-10bit" if "LoliHouse" in str(f.get("n")) else "1080p]"
-    new = f"{cn} - S{season:02d}E{ep:02d} - [{tag}.mkv"
+    # 🔴 扩展名必须跟随源文件：115 rename 会保留原扩展名，写死 .mkv 会把 MP4
+    # 命成 .mkv 且回读不符（2026-12-16 E11 实测踩到）。
+    ext = os.path.splitext(str(f.get("n")))[1].lower() or ".mkv"
+    new = f"{cn} - S{season:02d}E{ep:02d} - [{tag}{ext}"
     log(f"  {key}: {str(f.get('n'))[:40]} → {folder}/Season {season:02d}/{new}")
     plan.append({"key": key, "fid": int(f["fid"]), "size": int(f.get("s") or 0),
                  "folder": folder, "show_cid": exist_cid, "season": season,

@@ -783,3 +783,23 @@ JF 报它们 `h264/8bit` 是占位卡的真实流信息，**不是画质问题**
   ⚠️ 真视频可能在**动漫库**而点播库是占位 ⇒ 三个库都要扫，
   且目录名要用 `stem + "*"` 通配（动漫库带 `{tmdb-ID}` 后缀，点播库不带）。
 - `vod_newep.py` 靠 `name`/`tmdb_id` 匹配分享目录，登记时这两个字段必须准确。
+
+### OP/ED 检出率的两个决定性因素（2026-12-16 实测）
+
+**① 参考集必须是「池」而不是单集。**
+只用中间一集当参考时，若它恰好是冷开场(无OP)或无ED，**整季判空**。
+实测 Re:Zero S01 参考 E13 无 OP ⇒ 25 集全判无；无职转生 S02 同样 0 检出。
+改成均匀取 5 集组成参考池、每集依次比对任一命中即采用后：
+无职转生 S02 **0 → 18 OP / 14 ED**，全库「整季无检出」**5 → 0**。
+增量跳过条件也要跟着改：`prev_ok = 任一集有 seg`，整季判空的季必须重跑。
+
+**② `POST /Episode/{id}/Segments` 的 body 是秒，不是 Ticks。**
+正确：`{"Type": "Introduction"|"Credits", "Start": <秒float>, "End": <秒float>}`。
+写成 `SegmentStartTicks`/`SegmentEndTicks` 会返回
+`400 Start must be non-negative and End must be after Start.`（字段没绑上，全为 0）。
+
+**③ 新集的 item id 会变。** 新集刚入库时解析到的 id 可能在重扫后变化，
+导致本地有段但 JF 查不到。`scripts/fix_missing_seg.py` 按**路径**重新解析 id 并补注入。
+
+**④ 检出率低不一定是 bug。** Re:Zero 大量集数冷开场占满、直接跳过 OP，
+S02 只有个别集有常规 OP —— 这是作品本身的编排，不要为了凑数放宽长度/容差阈值。

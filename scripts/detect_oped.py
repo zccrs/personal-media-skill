@@ -172,17 +172,28 @@ for show in shows:
             continue
         key = season.replace(BASE + "/", "")
         prev = state.get(key)
-        if prev and prev.get("done") and len(prev.get("episodes", {})) == len(reals) \
+        prev_ok = bool(prev) and any(e.get("seg") for e in (prev.get("episodes") or {}).values())
+        if prev and prev.get("done") and prev_ok and len(prev.get("episodes", {})) == len(reals) \
                 and not os.environ.get("FORCE"):
             stat["已完成"] += 1
-            continue  # 集数未变 => 跳过；有新集自动重跑
-        ref_s, ref_p = reals[len(reals) // 2]
-        rh, rt = fp(ref_p), fp(ref_p, tail=True)
-        if not rh or not rt:
+            continue  # 集数未变且已有检出 => 跳过；有新集或整季判空则重跑
+        # 🔴 单一参考集不够：冷开场/无OP的参考会让整季判空；
+        #    且不同集的 OP 位置/有无差别很大（Re:Zero 常跳过 OP）。
+        #    建「参考池」：均匀取若干集的指纹，每集依次比对，任一命中即采用。
+        n = len(reals)
+        pool_idx = [i for i in dict.fromkeys(
+            [n // 2, 1, 2, n // 4, 3 * n // 4, 0, n - 2]) if 0 <= i < n]
+        pool = []
+        for ri in pool_idx[:5]:
+            rp = reals[ri][1]
+            h, t = fp(rp), fp(rp, tail=True)
+            inf = probe(rp)
+            if h:
+                pool.append((h, t, inf["dur"] if inf else 0))
+        if not pool:
             stat["参考指纹失败"] += 1
             continue
-        info = probe(ref_p)
-        refdur = info["dur"] if info else 0
+        refdur = pool[0][2]
         segs = {}
         for s, p in reals:
             iid = by_path[s]
@@ -190,14 +201,17 @@ for show in shows:
             dur = inf["dur"] if inf else refdur
             entry = {}
             h, t = fp(p), fp(p, tail=True)
-            if h:
-                v = pick(h, rh, dur or refdur)
-                if v:
-                    entry["Introduction"] = v
-            if t and dur:
-                v = pick(t, rt, dur, tail=True)
-                if v:
-                    entry["Credits"] = v
+            for rh, rt, rd in pool:
+                if h and "Introduction" not in entry:
+                    v = pick(h, rh, dur or rd)
+                    if v:
+                        entry["Introduction"] = v
+                if t and dur and "Credits" not in entry and rt:
+                    v = pick(t, rt, dur, tail=True)
+                    if v:
+                        entry["Credits"] = v
+                if "Introduction" in entry and "Credits" in entry:
+                    break
             segs[os.path.basename(s)] = {"id": iid, "dur": dur, "seg": entry}
             if APPLY and entry:
                 for typ, (a, b) in entry.items():
