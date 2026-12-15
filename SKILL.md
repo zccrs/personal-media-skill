@@ -749,3 +749,25 @@ Re:Zero(2016) 合并后条目不出现，根因是点播只有 2021秋–2027冬
 725 个 `.mp4` 每个约 **35653 字节 / 8 秒**，合计 0.03 GiB。
 JF 报它们 `h264/8bit` 是占位卡的真实流信息，**不是画质问题**，别当成需要换版的残留。
 判「视频是否违规落本地」要看**总字节量**，不能只数扩展名。
+
+### OP/ED 实施补充（踩过的坑）
+
+- **`GET /Episode/{id}/Segments` 返回裸 list**，不是 `{"Items":[...]}`。
+  按 dict 解析会得出「段全丢了」的假结论（我据此误判过一次，实际 57/57 都在）。
+  正确：`arr = r if isinstance(r,list) else r.get("Items",[])`。
+- **POST 是幂等的**：同一 itemId+Type 重复写返回同一个 `Id`，不会产生重复段。
+- **指纹缓存键必须用 md5**，不能用内置 `hash()` —— 后者每进程随机化，
+  跨运行永不命中，导致每次重跑都重新解码（实测慢 10 倍以上）。
+  缓存落 `state/fp_cache/`，ffprobe 结果落 `state/probe_cache.json`。
+- **增量判据**：state 里该季 `episodes` 条数 == 当前真 strm 条数 ⇒ 跳过；
+  有新集则自动重跑整季。`FORCE=1` 强制重算。
+- **state 的 key 是相对「媒体库」根**（含 `动漫/` 前缀），换 ROOT 时要迁移旧 key，
+  否则已完成的季会被当成新季重跑。
+- **合集归组兜底**：未开播新番 nfo 没有 `<premiered>`，JF 的 `PremiereDate` 为空。
+  从路径里的 `YYYY年-<春|夏|秋|冬>季番` 反推季度（春4/夏7/秋10/冬1），
+  再退到 `ProductionYear`。否则 88 部会被静默排除在季度合集外。
+- **Emby 评分回填必须取完整实体**：`GET /Users/{uid}/Items/{id}`（39 字段）再
+  `POST /Items/{id}`。用列表接口返回的 DTO 直接 POST 会 **400
+  `Value cannot be null. (Parameter 'source')`**，且刷新不会从 nfo 补回来。
+- **Emby 无可注入的片段 API**（`/Items/{id}/MediaSegments` 等均 404），
+  其片头片尾依赖 Premiere 版自分析 ⇒ OP/ED 目前只在 Jellyfin 侧可用。

@@ -20,6 +20,7 @@
 """
 import argparse
 import json
+import re
 import sys
 import time
 import urllib.parse
@@ -45,15 +46,25 @@ def wait_scan(j, key="RefreshMediaLibrary", max_wait=900, log=print):
 
 def rebuild_collections(j, log=print):
     """按 PremiereDate 把剧集归入季度合集。已存在的合集只做增量追加。"""
-    series = j.user_items(includeItemTypes="Series", fields="PremiereDate")
+    series = j.user_items(includeItemTypes="Series",
+                          fields="PremiereDate,ProductionYear,Path")
     groups = defaultdict(list)
     skipped = []
     for s in series:
         pd = s.get("PremiereDate")
-        if not pd:
-            skipped.append(s.get("Name"))
-            continue
-        y, m = int(pd[:4]), int(pd[5:7])
+        if pd:
+            y, m = int(pd[:4]), int(pd[5:7])
+        else:
+            # 兜底：路径里的「YYYY年-<季>季番」目录名（未开播新番 nfo 无 premiered）
+            mt = re.search(r"(\d{4})年-(春|夏|秋|冬)季番", s.get("Path") or "")
+            if mt:
+                y = int(mt.group(1))
+                m = {"春": 4, "夏": 7, "秋": 10, "冬": 1}[mt.group(2)]
+            elif s.get("ProductionYear"):
+                y, m = int(s["ProductionYear"]), 1
+            else:
+                skipped.append(s.get("Name"))
+                continue
         groups[f"{y}年{QUARTER(m)}月新番"].append(s["Id"])
 
     code, vfs = j.libraries()
