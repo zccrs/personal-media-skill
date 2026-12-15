@@ -48,15 +48,34 @@ def body(xml):
 
 
 def video_duration(path):
-    """本地视频真实时长（秒）；取不到返回 0 表示不裁剪。"""
+    """本地视频真实时长（秒）；取不到返回 0 表示不裁剪。
+
+    .strm 文件 ffprobe 读不了（内容是 URL，且网盘直链在 agent 侧不可达）。
+    此时若旁边已有旧 XML，用旧 XML 的最大弹幕时间戳当裁剪上限——
+    那是上一次已验证过的正片时间轴，避免 UP 主合集分P（片长含预告/填充）
+    的尾部弹幕在刷新时倒灌进来。
+    """
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration",
              "-of", "default=nw=1:nk=1", path],
             capture_output=True, text=True, timeout=120)
-        return float(r.stdout.strip())
+        d = float(r.stdout.strip())
+        if d > 0:
+            return d
     except Exception:
-        return 0.0
+        pass
+    if path.lower().endswith(".strm"):
+        xml = os.path.splitext(path)[0] + ".xml"
+        try:
+            ts = [float(m) for m in re.findall(
+                r'<d p="([0-9.]+),',
+                open(xml, encoding="utf-8", errors="ignore").read())]
+            if ts:
+                return max(ts)
+        except Exception:
+            pass
+    return 0.0
 
 
 def trim(ds, limit):
@@ -113,6 +132,19 @@ def main():
         out = '<?xml version="1.0" encoding="UTF-8"?>\n<i>\n' + "\n".join(merged) + "\n</i>\n"
         dst = base + ".xml"
         ctag = f"(裁尾{cut})" if cut else ""
+        # 🔴 只有条数变多才覆盖：B站偶尔返回截断结果，盲目覆盖会丢弹幕。
+        #    条数持平/变少一律保留本地旧 XML（--force 可显式绕过）。
+        old = 0
+        if os.path.isfile(dst):
+            try:
+                old = open(dst, encoding="utf-8", errors="ignore").read().count("<d p=")
+            except Exception:
+                old = 0
+        if old >= len(merged) and "--force" not in sys.argv:
+            print(f"  ⏭️ 保留本地 {old}条 ≥ 新抓{len(merged)}条{ctag} "
+                  f"{os.path.basename(dst)[:52]}")
+            ok += 1
+            continue
         if dry:
             print(f"  [dry] {len(merged)}条{ctag} → {os.path.basename(dst)[:56]}")
             ok += 1

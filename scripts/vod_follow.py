@@ -3,7 +3,7 @@
 
 判定追番的唯一信号：Jellyfin UserData.IsFavorite（视频端点❤即写入）。
 下载源：蜜柑计划分集 RSS（多字幕组，按 quality.pick_best 择优）；nyaa 兜底。
-交付：夸克网盘 /<媒体根>/视频/动漫/<剧名 (年) {tmdb-ID}>/Season NN/，带 NFO/海报。
+交付：夸克网盘 /<USER_DIR>/视频/动漫/<剧名 (年) {tmdb-ID}>/Season NN/，带 NFO/海报。
 
 用法:
   python vod_follow.py favorites          # 看当前收藏
@@ -25,11 +25,11 @@ import netdisk  # noqa: E402
 import vod_core  # noqa: E402
 from jellyfin_client import Jellyfin  # noqa: E402
 
-REG = os.path.expanduser("~/.hermes/state/vod_follow.json")
-DL = os.path.expanduser("~/.hermes/state/vod_downloads.json")
-STAGE = os.path.expanduser("~/.hermes/workspace/video_library_reorg/staging/vod")
+REG = "~/.hermes/state/vod_follow.json"
+DL = "~/.hermes/state/vod_downloads.json"
+STAGE = "~/.hermes/workspace/video_library_reorg/staging/vod"
 VOD_MARK = "新番点播"
-QUARK_ANIME = "/<媒体根>/视频/动漫"
+QUARK_ANIME = "/<USER_DIR>/视频/动漫"
 
 
 def load(p, d):
@@ -60,7 +60,7 @@ def favorites():
 def register():
     """收藏的点播条目 → 追番登记。已在真实动漫库里的收藏也登记（补后续新集）。"""
     reg = load(REG, {})
-    ph = load(os.path.expanduser("~/.hermes/state/vod_requests.json"), {})
+    ph = load("~/.hermes/state/vod_requests.json", {})
     favs = favorites()
     added = []
     for it in favs:
@@ -145,6 +145,12 @@ def mikan_episodes(rec):
         c = vod_core.parse(t, seeders=r.get("seeders") or 1,
                            size=r.get("size"), url=r.get("torrent"),
                            source="mikan")
+        # RSS 只给体积不给码率：按单集 24min 估算，供「同分辨率码率翻盘/ tiebreak」
+        # 规则与通知对比明细使用（标 bitrate_est，展示时加 ~）。
+        if c.get("size_bytes") and not c.get("bitrate_kbps"):
+            c["duration_s"] = 1440
+            c["bitrate_kbps"] = round(c["size_bytes"] * 8 / 1440 / 1000)
+            c["bitrate_est"] = True
         c["magnet"] = r.get("magnet", "")
         c["pub"] = r.get("pub", "")
         by_ep.setdefault(ep, []).append(c)
@@ -163,6 +169,28 @@ def plan(show=None, verbose=True):
             continue
         by_ep = mikan_episodes(rec)
         have = set(rec.get("downloaded") or [])
+        # 🔴 下载台账里已归位的集也算 have：否则 downloaded 永远为空，
+        # 每轮 tick 会把全部集重新提交离线（实测发生过，整天反复重下）。
+        mid = rec.get("mikan_id") or rec.get("anilist_id")
+        pref = f"{mid}_{rec.get('season')}_"
+        now = time.time()
+        for k, v in load(DL, {}).items():
+            if not k.startswith(pref):
+                continue
+            try:
+                epn = int(k[len(pref):])
+            except ValueError:
+                continue
+            if v.get("archived") or v.get("fulfilled"):
+                have.add(epn)
+            else:
+                try:
+                    started = time.mktime(time.strptime(
+                        v.get("started", ""), "%Y-%m-%d %H:%M:%S"))
+                    if now - started < 12 * 3600:
+                        have.add(epn)  # 12h 内的在途任务不重复提交
+                except Exception:
+                    pass
         missing = sorted(e for e in by_ep if e not in have)
         out[key] = {"rec": rec, "by_ep": by_ep, "missing": missing}
         if verbose:
@@ -172,11 +200,31 @@ def plan(show=None, verbose=True):
 
 
 def best_for(cands):
+    """择优并保留完整对比明细。
+
+    返回 (best, ranked)：
+      best   = ranked[0][1]（最优候选 dict），无合格源时为 None
+      ranked = vod_core.rank 的完整列表 [(score, cand, reasons), ...]，
+               供通知/日志列出「对比了什么、因为什么选了哪个」。
+    打分走 quality.score(cand, vod_core.prefs(), is_anime=True)：
+    分辨率主导 → 同分辨率 10bit 优先 → 8bit 需高出 10000 kbps 才翻盘；中字 +400000。
+    """
     ranked = vod_core.rank(cands, is_anime=True)
-    return ranked[0][1] if ranked else None
+    return (ranked[0][1] if ranked else None), ranked
 
 
-def start_dl(rec, ep, cand):
+def fmt_rank_line(sc, c, why):
+    """候选对比行：字幕组·分辨率·位深·码率·有无中字 + 得分理由。"""
+    br = c.get("bitrate_kbps")
+    brs = (f"~{br}kbps" if c.get("bitrate_est") else f"{br}kbps") if br else "?kbps"
+    return (f"{c.get('group') or '?'} | {c.get('resolution') or '?'} "
+            f"{c.get('bit_depth') or 8}bit | {brs} | "
+            f"中字{'✓' if c.get('chinese_subs') else '✗'} | "
+            f"{vod_core.human_size(c.get('size_bytes') or c.get('size'))} | "
+            f"分{sc:.0f}({'/'.join(why) or '基础分'})")
+
+
+def start_dl(rec, ep, cand, ranked=None):
     key = f"{rec.get('mikan_id') or rec.get('anilist_id')}_{rec['season']}_{ep}"
     d = os.path.join(STAGE, key)
     os.makedirs(d, exist_ok=True)
@@ -208,6 +256,14 @@ def start_dl(rec, ep, cand):
               "reg_key": next((k for k, v in load(REG, {}).items()
                                if v.get("jellyfin_id") == rec.get("jellyfin_id")), ""),
               "title": cand["title"], "size": cand.get("size"),
+              "top3": [{"score": round(sc), "why": w,
+                        "title": c.get("title"), "group": c.get("group"),
+                        "resolution": c.get("resolution"),
+                        "bit_depth": c.get("bit_depth"),
+                        "bitrate_kbps": c.get("bitrate_kbps"),
+                        "chinese_subs": c.get("chinese_subs"),
+                        "size": c.get("size")}
+                       for sc, c, w in (ranked or [])[:3]],
               "started": time.strftime("%F %T")}
     save(DL, q)
     return q[key]
@@ -222,17 +278,20 @@ def run(limit=0):
         for ep in info["missing"]:
             if not unlimited and started >= limit:
                 break
-            cand = best_for(info["by_ep"][ep])
+            cand, ranked = best_for(info["by_ep"][ep])
             if not cand:
                 print(f"⚠️ {key} E{ep:02d} 无合格源")
                 continue
-            d = start_dl(info["rec"], ep, cand)
+            d = start_dl(info["rec"], ep, cand, ranked=ranked)
             if d:
                 started += 1
                 print(f"📥 追番《{info['rec']['name']}》S{info['rec']['season']:02d}"
                       f"E{ep:02d} 开始下载\n   {cand['title'][:86]}\n"
                       f"   {cand.get('size')} | {cand['resolution']} "
                       f"{cand['bit_depth']}bit 中字={cand['chinese_subs']}")
+                print(f"   对比 {len(ranked)} 个候选，前3：")
+                for sc, c, w in ranked[:3]:
+                    print("   · " + fmt_rank_line(sc, c, w))
         if not unlimited and started >= limit:
             break
     if not started:
@@ -382,9 +441,9 @@ def bind(show=None, mikan_id=None, offset=None, aliases=None):
     """
     reg = load(REG, {})
     season_rows = []
-    for p in (os.path.expanduser("~/.hermes/workspace/video_library_reorg/mikan_2026fall.json"),):
+    for p in ("~/.hermes/workspace/video_library_reorg/mikan_2026fall.json",):
         season_rows += load(p, [])
-    al = load(os.path.expanduser("~/.hermes/workspace/video_library_reorg/season_2026fall.json"), [])
+    al = load("~/.hermes/workspace/video_library_reorg/season_2026fall.json", [])
     al_by_id = {str(r.get("anilist_id")): r for r in al}
     alias = aliases or {}
     try:

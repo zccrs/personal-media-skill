@@ -124,7 +124,7 @@ def detect_season(row):
     return 1
 
 
-def build_one(row, dest, apply=False, tmp=os.path.expanduser("~/.hermes/cache/scratch")):
+def build_one(row, dest, apply=False, tmp="~/.hermes/cache/scratch"):
     title = safe(row.get("title_cn") or row.get("title_romaji"))
     year = (row.get("start") or {}).get("year") or ""
     sn = detect_season(row)
@@ -198,7 +198,7 @@ def main():
     ap.add_argument("--limit", type=int, default=5)
     ap.add_argument("--dest", required=True)
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--state", default=os.path.expanduser("~/.hermes/state/vod_requests.json"))
+    ap.add_argument("--state", default="~/.hermes/state/vod_requests.json")
     a = ap.parse_args()
 
     rows = json.load(open(a.season_json, encoding="utf-8"))

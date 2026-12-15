@@ -15,10 +15,10 @@ import sys
 import time
 import unicodedata
 
-PROXY = os.environ.get("LZC_PROXY", "http://169.254.107.18:8080/proxy/1")
+PROXY = os.environ.get("LZC_PROXY", "http://<PROXY_HOST>:8080/proxy/1")
 BEARER = os.environ.get("LZC_PROXY_BEARER", "")
 UA = "personal-media/1.0 (hermes)"
-S = os.path.expanduser("~/.hermes/cache/scratch")
+S = "~/.hermes/cache/scratch"
 
 
 def bgm_search(keyword, limit=8):

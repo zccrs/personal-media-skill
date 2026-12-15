@@ -39,13 +39,13 @@ RunTimeTicks=None  Size=152      ← 这是 strm 文件自身大小，不是视�
 
 ## 1. 先分清「本地盘」与「远程挂载」
 
-懒猫网盘挂载点 `/lzcapp/document` 的**根是本地盘**（btrfs on NVMe）；
+懒猫网盘挂载点 `<NETDISK_ROOT>` 的**根是本地盘**（btrfs on NVMe）；
 只有 `.remotefs/` 子目录才是各网盘的远程 FUSE。
 
 ```
-/lzcapp/document//…            ← 本地盘，读写零网盘 API
-/lzcapp/document/.remotefs/QuarkUC-…/…    ← 夸克远程
-/lzcapp/document/.remotefs/115-…/…        ← 115 远程
+<SHARE_DIR>/…            ← 本地盘，读写零网盘 API
+<NETDISK_ROOT>/.remotefs/QuarkUC-…/…    ← 夸克远程
+<NETDISK_ROOT>/.remotefs/115-…/…        ← 115 远程
 ```
 
 判据：`mount | grep lzcapp` + `df -h`。别把整个挂载点当远程。
@@ -64,15 +64,15 @@ GET /Environment/Drives
 
 | agent 写入 | Jellyfin 读取 |
 |---|---|
-| `/lzcapp/document//…` | `/lzcapp/document/<user>//…` |
-| `/lzcapp/document/.remotefs/<drive>/…` | `/lzcapp/media/RemoteFS/<user>/<drive>/…` |
+| `<SHARE_DIR>/…` | `<NETDISK_ROOT>/<USER>/<SHARE_DIR>/…` |
+| `<NETDISK_ROOT>/.remotefs/<drive>/…` | `/lzcapp/media/RemoteFS/<USER>/<drive>/…` |
 
-**Jellyfin 侧多一层用户名目录**（`<user>`）。直接拿 agent 路径去查会 `HTTP 404 Error processing request.`——
+**Jellyfin 侧多一层用户名目录**（`<USER>`）。直接拿 agent 路径去查会 `HTTP 404 Error processing request.`——
 那不是权限坏了，是路径前缀不对。
 
 ## 3. 迁移做法
 
-本地建库根 `…//媒体库/<分类>/`，每部剧：
+本地建库根 `…/<SHARE_DIR>/媒体库/<分类>/`，每部剧：
 
 - `tvshow.nfo` / `season.nfo`：**标题与简介取 Jellyfin 当前值**，不要复制网盘旧 nfo
   （否则会把已中文化的标题改回英文）。写 `<lockdata>true</lockdata>` 锁住。
@@ -145,7 +145,7 @@ Jellyfin 12.x 的 `MediaPathDto` **必填 `Name`**：
 也不会合并。正确做法：把两个版本的**真实视频放同一个 Season 文件夹**：
 
 ```
-115:/<媒体根>/视频/动漫/冰之城墙 (2026) {tmdb-283428}/Season 02/
+115:/<USER_DIR>/视频/动漫/冰之城墙 (2026) {tmdb-283428}/Season 02/
   冰之城墙 - S02E01 - SweetSub&LoliHouse 10bit.mkv      410,573,918 B
   冰之城墙 - S02E01 - 桜都字幕组 简繁内封 10bit.mkv     265,250,769 B
   + 两份各自同名的弹幕 .xml
@@ -211,7 +211,7 @@ POST /Items/{epId}/PlaybackInfo?userId=…&MediaSourceId=<每个版本>
 `fs_search` 是模糊全局搜索，**搜不到目录**。用：
 
 ```
-c.fs_dir_getid("/<媒体根>/视频/动漫")   → {'id': '<cid>'}
+c.fs_dir_getid("/<USER_DIR>/视频/动漫")   → {'id': '<cid>'}
 c.fs_mkdir({"cname": "<名>"}, pid=<父cid>)
 c.fs_rename((fid, 新名)) ; c.fs_move(fid, pid=目标cid)
 ```
@@ -238,19 +238,19 @@ Jellyfin 接受 strm 且 `SupportsDirectPlay=True` **不代表 URL 可达**（�
 ## 12. 本轮点播库改造教训（2026-12-15，每条一句话规则 + 为什么）
 
 ### 12.0 ❌ 已废弃：懒猫 WebDAV HTTP 直链（曾误记为「已实测可播」）
-**原方案**：strm 内容拼 `http://169.254.107.18:8080/dav/1/.remotefs//<媒体根>/视频/<路径>.mkv`，路径按段 `quote`（保留 `/`），凭据从环境变量 `DAV_PW` 读、不写死。
+**原方案**：strm 内容拼 `http://<PROXY_HOST>:8080/dav/1/.remotefs/115-115-cloud-drive/<USER_DIR>/视频/<路径>.mkv`，路径按段 `quote`（保留 `/`），凭据从环境变量 `DAV_PW` 读、不写死。
 **为什么废弃**：见下方更正块——Jellyfin 容器路由不到该 link-local 地址，TCP 层就超时。`vod_strm.py` 的 `dav_url()` 保留但**不要用它生成生产 strm**。
 
 > 🔴🔴 **2026-12-15 晚更正：上面「已实测可播」是假阳性，WebDAV 直链方案实际不可播。**
 > 当时的「实测」只看了 `PlaybackInfo` 元数据（正是 §11 警告的陷阱）。看门狗当晚做了真实播放验证：
 > ① 所有 strm 条目 `Container=strm`、`MediaStreams=[]`、`RunTimeTicks=None`、DP/DS=False（青之箱与对照组好想告诉你一致）；
-> ② 触发真实转码后 ffmpeg 日志：`Connection to tcp://169.254.107.18:8080 failed: Connection timed out`（复现 8 次）——
+> ② 触发真实转码后 ffmpeg 日志：`Connection to tcp://<PROXY_HOST>:8080 failed: Connection timed out`（复现 8 次）——
 > **Jellyfin 容器根本路由不到 agent 侧的 link-local WebDAV 地址**（agent 容器自己 curl 是 200/206/207，网络命名空间不同）；
 > ③ 在 URL 里嵌 Basic 凭据也无效（TCP 层就超时，与 401 无关）；
 > ④ 在 agent 容器（100.64.0.10）起 HTTP 探针做中继测试：Jellyfin 的 ffmpeg 同样 `Connection timed out`，
 > 探针服务器没收到任何请求 ⇒ **Jellyfin 也到不了 agent 容器，agent 侧中继方案不可行**。
 > ⑤ Jellyfin 有公网出口（弹幕插件能连 B站拿 412）⇒ 可行的 strm 修复方向是**公网可达的 HTTP 文件服务**
-> （如用户的 AList `alist.zcc.rs` 签名直链），或按 SKILL.md 主口径**把真实视频库指回网盘 FUSE 目录**
+> （如用户的 AList `<OPENLIST_HOST>` 签名直链），或按 SKILL.md 主口径**把真实视频库指回网盘 FUSE 目录**
 > （注意：换库路径会清空合集引用；且 §12.6 记录过远端目录拖死扫库的问题，需权衡）。
 > **教训：判可播必须触发真实转码/拉流并读 FFmpeg.Transcode-*.log，PlaybackInfo 的 DP=True 一律不算数。**
 
@@ -284,7 +284,7 @@ GET /d/动漫/合集（115）/Q/全职猎人 (2011) {tmdb-46298}/Season 1/…S01
 `URL rejected: Malformed input to a URL function`；用 `quote(path, safe="/")`。
 
 ⚠️ **挂载归属要看清**：小雅那台的 `🏷️我的115分享`/`🌀我的夸克分享` 是**作者自己的
-分享账号**，不是用户网盘；用户的 `<媒体根>` 目录不在其中。要挂用户自己的盘，
+分享账号**，不是用户网盘；用户的 `<USER_DIR>` 目录不在其中。要挂用户自己的盘，
 需在 AList 后台加存储（115 Cloud 驱动 + cookie，根文件夹 ID 留 0 即挂全盘根）。
 
 ### 12.1 季度目录 = 库根目录

@@ -91,6 +91,9 @@ sources and filing it into a clean, scraper-friendly library. Everything persona
 - `scripts/content_filter.py` — 入库过滤（低分 / 儿童幼儿向 / 成人向），人工名单按名字匹配。
 - `scripts/vod_new_quarter.py` — 自动开新季度：抓新番 → 过滤 → 建季度目录 → 建季度库 →
   更新显示顺序 → 扫库。`--apply` 落地，`--use-cache` 离线验证，`--quarter Y SEASON` 指定季。
+- `scripts/vod_newep.py` — 追新集：遍历**已登记追番** → OpenList 免密分享列目录发现新集 →
+  建 http strm 进点播库（多版本择优取一版）→ 记 vod_downloads 台账供 vod_notify 通知。
+  `--apply` 落地，默认 dry-run。由 vod_follow_tick.sh 每 30 分钟调用。
 
 ## Serving the library to players (Jellyfin)
 Hand the organized netdisk folders to **one self-hosted Jellyfin** so every client
@@ -189,7 +192,7 @@ Non-negotiables (all learned the hard way — full detail in
 ### 🔴🔴 115 挂载能力边界（只用于**读**，不要往里写）
 
 切勿把「115 API 需要 cookie」误推成「读不了 115 里的文件」——**两条独立通道**。
-`/lzcapp/document/.remotefs//...` 是 **`drwxrwxrwx` fuseblk**，实测：
+`<M115_MOUNT>/...` 是 **`drwxrwxrwx` fuseblk**，实测：
 
 | 操作 | 挂载直写 | 需 115 登录？ |
 |---|---|---|
@@ -202,10 +205,41 @@ Non-negotiables (all learned the hard way — full detail in
 字节回读一致 —— **只证明挂载可写，不是生产路线**。
 🔴 **这条路已废弃**：大文件走离线下载，元数据在本地 ⇒ **没有任何往挂载写的场景**。
 挂载只用来 **`ls` / 读 / `ffprobe` / 字节数核对**（这些不需 cookie，很有用）。
-⚠️ `filedrop_move` 对 `.remotefs` 报 `mkdir /lzcapp/document/.remotefs: file exists`，
+⚠️ `filedrop_move` 对 `.remotefs` 报 `mkdir <NETDISK_ROOT>/.remotefs: file exists`，
 也写不了 ⇒ 删/改/移一律走 **115 API**（`fs_move` / `fs_rename` / `fs_delete`）。
 🔴 **不要在网盘上建探针文件**：挂载上建的自己删不掉（`rm` 假成功），
 会留在库里被扫到，还得额外走 API 清理。要探针就建在**本地**或**回收站**。
+
+## 🔴🔴 追新集链条（vod_follow_tick.sh）的三个实测坑
+1. **OpenList 分享列表有服务端缓存**：刚离线归位的新剧目录/新集，`fs/list` 用
+   `refresh:false` 看不到（挂载上明明有）。**必须 `refresh:true`**。
+2. **点播库按季度分库，库名=「2026年-秋季番」**，不叫「新番点播」：定向刷库按
+   名字前缀匹配「新番点播」永远刷不到。vod_newep 把点亮过的季度记进
+   `state/vod_newep_changed.json`，tick 按季度名刷。
+3. **本地 strm 命名风格不一**：青之箱2024 目录里叫 `Ao no Hako - S01E01.strm`，
+   2026 目录里叫 `青之箱 - S02E01.strm`。判「该集是否已点亮」必须按 `SxxExx`
+   模式匹配目录内文件，不能按「文件夹名 - SxxExx」拼路径，否则会把已点亮的集
+   当新集重写一遍。
+4. **幂等**：`vod_follow.plan` 的 have 必须并入下载台账里已归位/12h内在途的集，
+   否则 downloaded 恒为空 ⇒ 每轮 tick 把全部集重新提交离线（实测整天反复重下）。
+   off_archive_auto 归位成功即回写 rec.downloaded。
+5. **tick 末行 `vod_notify | grep -v` 无输出时 grep 返回 1** ⇒ cron 误报 error。
+   必须 `|| true`。
+6. **选版对比明细必须随 best_for 传出**：`vod_follow.best_for(cands)` 返回
+   `(best, ranked)` 二元组——best=ranked[0][1]，ranked=完整打分列表。
+   `vod_notify` 选定阶段与 `start_dl` 都消费 ranked[:3]，列出
+   字幕组·分辨率·位深·码率·中字+理由；start_dl 把 top3 写进台账。
+   蜜柑 RSS 只给体积不给码率 ⇒ mikan_episodes 按单集 24min 估算
+   bitrate_kbps（标 bitrate_est，展示加 ~），否则码率列恒为 ?。
+7. **弹幕刷新守卫在写入端**：`danmaku_apply.py` 覆盖前比较本地旧 XML 条数，
+   `old >= merged` 一律保留本地（--force 才绕过）。只在 danmaku_refresh 里
+   事后对比拦不住截断结果落盘。strm 无法 ffprobe 时用旧 XML 最大时间戳
+   当裁剪上限，防 UP 主合集分P尾部弹幕倒灌。
+8. **cron HOME=~/.hermes/home**：B站 cookies 兜底路径必须写绝对
+   `~/.bili-cookies.txt`（config.yaml 与 danmaku_plan 兜底都已改），
+   用 ~ 会静默跑空。另：`state/lzc_proxy.env` 只赋值不 export，手动跑
+   mikan 相关脚本必须 `. 文件 && export LZC_PROXY_BEARER`，否则无票据
+   走代理 6 次重试挂满 10 分钟。
 
 ## 🔴🔴 点播占位是**设计**，不是缺陷 —— 永远不要「批量补片」
 
@@ -216,7 +250,7 @@ Non-negotiables (all learned the hard way — full detail in
 
 | 触发器 | 脚本 | 判据 |
 |---|---|---|
-| 收藏即追番 | `~/.hermes/scripts/vod_follow_tick.sh` | SenPlayer 点❤ → 选最优片源 → 115离线 → 归位改名 → 定向扫库 |
+| 收藏即追番 | `~/.hermes/scripts/vod_follow_tick.sh` | SenPlayer 点❤ → 选最优片源 → 115离线 → 归位改名 → **vod_newep 分享发现新集→建strm** → 定向扫库 |
 | 播放触发 | `~/.hermes/scripts/vod_watch.sh` → `vod_watcher.py` | 播放了占位条目 |
 
 ⇒ **「25570 条占位无片源」不是待办、不是缺口、不是故障**，是正常状态。
@@ -228,12 +262,12 @@ Non-negotiables (all learned the hard way — full detail in
 2026-12-15 端到端实测打通。用途**只有一个**：网盘上**已经有**这部片子时，
 把对应 strm 指向它，省掉一次下载。**不是**用来给两万占位「补片」的。
 
-**三步拿到 URL**（OpenList v4.2.10，`https://alist.zcc.rs`）：
+**三步拿到 URL**（OpenList v4.2.10，`https://<OPENLIST_HOST>`）：
 1. 🔴 **分享 ID 当「路径」传给 `fs/list`**，不是调 `/api/share/get`（后者对游客返 401，
    我据此误判「分享必须登录」并被用户当场纠正）：
    `POST /api/fs/list {"path":"/@s/<分享ID>"}` → **200**，逐层下钻同样用 `/@s/<id>/子路径`。
 2. `POST /api/fs/get {"path":"/@s/<id>/…/xxx.mkv"}` → `raw_url` 形如
-   **`https://alist.zcc.rs/sd/<分享ID>/<URL编码路径>`**，`sign` 为空（免密分享不需签名）。
+   **`https://<OPENLIST_HOST>/sd/<分享ID>/<URL编码路径>`**，`sign` 为空（免密分享不需签名）。
 3. 把这个 https URL 写进 strm → **全局扫库** → 定向刷新该条目 → 可播。
 
 **实测铁证**（青之箱 S02E01，指向 115 真片）：
@@ -300,7 +334,7 @@ Content-Range: bytes 0-262143/812628089   ← 812MB 真片全长
    正确查法：`/Items?ParentId=<SeriesId>&Recursive=true&IncludeItemTypes=Episode&userId=`。
    实测搜「青之箱」只返回 115 的 10 集，而本地系列下实际有 **12 条 strm 条目**。
 
-⚠️ `alist.zcc.rs` 只解析到 IPv6 ULA `fc03:…`（= `<box-domain>`），
+⚠️ `<OPENLIST_HOST>` 只解析到 IPv6 ULA `fc03:…`（= `<USER>.heiyu.space`），
 agent 容器直连不通；同网段的 Jellyfin/aios 可直连。测连通性要在**同网段实例**上做。
 
 ## References
@@ -318,14 +352,14 @@ agent 容器直连不通；同网段的 Jellyfin/aios 可直连。测连通性�
 - ⇒ **已有真实视频的库（动漫/剧/电影）库路径直接指网盘目录，不用 strm**；
   本地化只适用于**未下载的展示目录**（成千 nfo/strm 不再反复读网盘）。
 - ⇒ 真要用 strm 播，必须有 **HTTP 文件服务**（AList/小雅/nginx）提供 URL。
-- `/lzcapp/document` **根是本地盘**，只有 `.remotefs/` 是远程挂载。
+- `<NETDISK_ROOT>` **根是本地盘**，只有 `.remotefs/` 是远程挂载。
 - 用 `GET /Environment/DirectoryContents?Path=…` 问 **Jellyfin 自己**能读什么；
   它的路径比 agent 侧**多一层用户名目录**，且**返回的是列表不是 `{Items:[]}`**。
 - 切库路径：`POST /Library/VirtualFolders/Paths` 的 **body 必须带 `Name`，且 body 的 Name
   才是目标库**（写错会静默加到别的库，返 204）；先加后删，全库回读 `Locations`。
 - 本地 nfo 的标题/简介取 **Jellyfin 当前值**，否则会把已中文化的标题改回英文。
-- 🔴🔴 **JF 与 Emby 的网盘挂载前缀不同**：JF 是 `/lzcapp/document/<user>//…`
-  （**带 <user>**），Emby 是 `/lzcapp/document//…`（不带）。
+- 🔴🔴 **JF 与 Emby 的网盘挂载前缀不同**：JF 是 `<NETDISK_ROOT>/<USER>/<SHARE_DIR>/…`
+  （**带 <USER>**），Emby 是 `<SHARE_DIR>/…`（不带）。
   给 JF 写 Emby 的路径 ⇒ 路径在它容器里不存在 ⇒ **库扫成 0 条目**（HTTP 全 204，不报错）。
   改路径前先 `GET /Library/VirtualFolders` 看**同服务器其它正常库**用的前缀，照抄。
 - 🔴🔴 **JF 不认「季度」这一层目录**：本地三大库是 `<类>/<季度>/<作品>/Season NN`，
@@ -370,9 +404,9 @@ agent 容器直连不通；同网段的 Jellyfin/aios 可直连。测连通性�
 3. **`fs_search` 对刚改名的文件有索引延迟** ⇒ 回读会返回空、误判归位失败。
    搜索词还**不能带 `[`** 等符号（用「剧名 - SxxExx」）。
    铁律：搜索重试 3 次仍缺，就用 **agent 侧挂载路径**做权威核对（即时、字节精确）：
-   `/lzcapp/document/.remotefs//<库路径>/<剧目录>/Season NN/`。
-   ⚠️ 路径视角：`/lzcapp/media/RemoteFS/<user>/...` 是 **Jellyfin 容器内**视角，
-   agent 侧是 `/lzcapp/document/.remotefs/...`，JF 的 Path 多一层 `<user>` 要去掉。
+   `<M115_MOUNT>/<库路径>/<剧目录>/Season NN/`。
+   ⚠️ 路径视角：`/lzcapp/media/RemoteFS/<USER>/...` 是 **Jellyfin 容器内**视角，
+   agent 侧是 `<NETDISK_ROOT>/.remotefs/...`，JF 的 Path 多一层 `<USER>` 要去掉。
 4. **重复目录合并而非删除**：把英文目录里的剧集 `fs_move`＋`fs_rename` 进中文目录，
    逐条回读通过后，**空壳目录移进回收站**（`3583216691355584212`），绝不删。
 - 蜜柑 RSS **没有磁力**，只有 `.torrent` 直链；标题里 `&` 是 HTML 转义的，匹配前要 unescape。
@@ -535,10 +569,10 @@ Duel Masters LOST …       → 决斗大师 LOST ～忘却的太阳～
 - 判功能可用要看真实视频的片段：实测 `和山田Lv999 S1E1 Intro 38-128s / Outro 1277-1367s`。
 
 ## ⚠️ Jellyfin 返回的 Path 多一层用户名目录
-`/Items` 的 `Path` 形如 `/lzcapp/document/<user>//…`，
-agent 侧真实路径是 `/lzcapp/document//…`。
+`/Items` 的 `Path` 形如 `<NETDISK_ROOT>/<USER>/<SHARE_DIR>/…`，
+agent 侧真实路径是 `<SHARE_DIR>/…`。
 拿 Path 直接 `os.path.isdir()` 会全部判 False（脚本静默跑空、计划数 0）⇒
-读写本地文件前先 `.replace("/lzcapp/document/<user>/", "/lzcapp/document/")`。
+读写本地文件前先 `.replace("<NETDISK_ROOT>/<USER>/", "<NETDISK_ROOT>/")`。
 
 ## 🔴 扫库卡死的第二个元凶：TheIntroDB 逐集联网
 
@@ -649,3 +683,69 @@ ComicFesta「僧侣档」短篇在 AniList 上 genres 只有 `Ecchi/Comedy`，
 
 `api.bgm.tv` 经实例代理稳定超时（25s/20s/15s 全失败），**直连 200、约 2 秒**。
 而 AniList 相反：直连不通、只能走代理。两者别用同一套网络策略。
+
+## ⭐⭐⭐ 片头片尾（OP/ED）在 strm 库里的唯一可行解：自算指纹 + 注入插件 API
+
+**根因**：JF/Emby 都**不探测 strm 指向的远程视频** ⇒ `RunTimeTicks=0`、
+`Container=strm`、`Size=285`，Intro Skipper 自身的音频指纹分析永远跑不出结果
+（日志 `ffmpeg did not exit within 10000ms; killing process`）。
+
+**三条死路（都实测过，别再试）**：
+1. 往本地 nfo 写 `<runtime>` → JF 的 episode nfo 解析器**不读**，且下次刷新会用它自己的
+   nfo 覆盖掉（连 `lockdata=true` 也拦不住）；
+2. `POST /Items/{Id}` 直接改 `RunTimeTicks` → 返回 204 但**不持久化**，回读仍 0；
+3. 把 strm 内容换成网盘 FUSE 本地路径（Emby 支持本地 strm）→ 刷新后仍 `container=strm size=0`。
+
+**✅ 可行解**：绕过服务端探测，自己算时间点再写进插件数据库。
+- 指纹：`ffmpeg -t 300 -i <挂载路径> -map 0:a:0 -f chromaprint -fp_format raw out.raw`
+  （ffmpeg **自带 chromaprint muxer**，无需 fpcalc/numpy；约 4.7s/集，2402 帧 ≈ 0.128s/帧）
+- 片尾用 `-sseof -300` 取尾部；跨集比对找最长公共连续段（Hamming 容差 ≤8，允许 ≤6 帧间隙）
+- **必须逐级收紧容差 (8→5→3→1) 并约束长度 45~150s**，否则会匹配到整个 300s 窗口（假阳）
+- 写入：`POST /Episode/{itemId}/Segments`，body `{"Type":"Introduction"|"Credits","Start":秒,"End":秒}`
+  → **201**；回读 `GET /Episode/{itemId}/Segments` → 200 列表。
+  ⚠️ 路由前缀就是裸 `/Episode/...`，**不是** `/Plugins/Intros/Episode/...`（后者 404）。
+- 实测山田 13 集：OP 一致 ≈92s、ED ≈91s（ED 结束于片尾前约 27s，后面是下集预告），12/13 写入成功。
+- Emby 4.10.3.0 **没有**可注入的 MediaSegments API（`/Items/{id}/MediaSegments` 404，
+  `/Videos/{id}/MediaSegments` 500 走转码）⇒ Emby 侧只能靠 Premiere 自分析。
+
+## 🔴 单集剧照：JF 抓得到但**不会**写进媒体文件夹，必须自己落盘
+
+- 开 `ImageFetchers Episode=[TheMovieDb]` + `SaveLocalMetadata=true` 后，JF 确实抓到真剧照
+  （字节与剧集海报不同），但媒体目录里 `*-thumb.jpg` 始终 **0 张** —— strm 条目不落盘。
+- 解法：`GET /Items/{id}/Images/Primary` 下载后自己写成 `<strm基名>-thumb.jpg`。
+  **不需要 TMDB key**（JF 用内置 key，我们借它当代理）。
+- 判「是真剧照还是海报兜底」：比对单集 Primary 与其 **SeasonId/SeriesId** 的 Primary md5，
+  相同即兜底，跳过。
+- 🔴 `jellyfin_client.CLIENT_HDR` 是**字符串不是 dict**！
+  `urllib.request.Request(url, headers=CLIENT_HDR)` 会抛异常 ⇒ 必须
+  `{"Authorization": CLIENT_HDR + f', Token="{j.token}"'}`。曾因这个 bug 误判「520 集全无真剧照」。
+
+## 🔴 判重口径：跨库两条是**设计**，只有同库内拆条才是 bug
+
+- 动漫库 + 点播库各有一条同作品 = 「点播永远最全」的超集设计，**不是重复**。
+- 名称归一化**不得**把「第二季/第三季」并成一部（粗筛 73 组里绝大多数是这种误判）。
+- 判定必须**两边都是真视频(http strm)且指向同一网盘文件**；把「两边都是占位卡」算重叠会
+  因不同作品同集号而大量误判。收紧后同库真重复 = **0 组**。
+- JF **丢弃 nfo 里的 anilist provider**（`<anilistid>` 不入库）⇒ 判重只能用 tmdb/tvdb id + 名称。
+
+## 🔴 点播库按季度分独立媒体库 —— 新建年份目录必须同时建库
+
+Re:Zero(2016) 合并后条目不出现，根因是点播只有 2021秋–2027冬 的季度库，
+**没有「2016年-春季番」库** ⇒ 新目录不在任何库的扫描范围。
+按现有季度库结构补建该库即可，**不要**去改目录年份迁就已有库。
+
+## 🔴 开图片抓取器时必须清空 MetadataFetchers，且只对真视频库开
+
+- 不清 `MetadataFetchers` 会覆盖已写好的中文标题/简介。
+- 点播库有 2.5 万张占位卡，全开会造成海量无效请求 ⇒ 白名单只放 动漫/电影/电视剧。
+- `ReplaceAllMetadata=true` 的定向刷新会**清空该集简介**（实测把山田 E01 的中文 plot 清成
+  `<plot />`）⇒ 日常刷新一律用 `false`。
+- Bangumi 与 TMDB **都没有**在播新番的分集简介（香格里拉 S02 / Re:Zero S04 / 冰之城墙 S02）
+  ⇒ 这类缺口是「无源」，如实报告，不要编造，也不要为此长期开着 TMDB episode 抓取器
+  （会拿英文标题覆盖 Bangumi 中文标题）。
+
+## ⭐ 点播库的 `.mp4` 是占位卡，不是「视频下载到本地了」
+
+725 个 `.mp4` 每个约 **35653 字节 / 8 秒**，合计 0.03 GiB。
+JF 报它们 `h264/8bit` 是占位卡的真实流信息，**不是画质问题**，别当成需要换版的残留。
+判「视频是否违规落本地」要看**总字节量**，不能只数扩展名。

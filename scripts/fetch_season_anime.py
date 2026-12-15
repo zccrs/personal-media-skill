@@ -10,11 +10,11 @@ import subprocess
 import sys
 import urllib.parse
 
-PROXY = os.environ.get("LZC_PROXY", "http://169.254.107.18:8080/proxy/1")
+PROXY = os.environ.get("LZC_PROXY", "http://<PROXY_HOST>:8080/proxy/1")
 BEARER = os.environ.get("LZC_PROXY_BEARER", "")
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-SCRATCH = os.path.expanduser("~/.hermes/cache/scratch")
+SCRATCH = "~/.hermes/cache/scratch"
 
 QUERY = """query($season:MediaSeason,$year:Int,$page:Int){
 Page(page:$page,perPage:50){

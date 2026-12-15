@@ -31,7 +31,7 @@ GET /Environment/Drives            → 列出容器能看到的根
 GET /Environment/DirectoryContents?path=<根>   → 逐层确认
 ```
 返回是**裸列表**（不是 dict），别按 dict 取键。
-典型差异：助手侧 `/lzcapp/document/.remotefs/<网盘>/…`，容器内 `/lzcapp/media/RemoteFS/<user>/<网盘>/…`。
+典型差异：助手侧 `<NETDISK_ROOT>/.remotefs/<网盘>/…`，容器内 `/lzcapp/media/RemoteFS/<user>/<网盘>/…`。
 
 ## 建库与硬化
 `POST /Library/VirtualFolders?name=X&collectionType=movies|tvshows&refreshLibrary=false`

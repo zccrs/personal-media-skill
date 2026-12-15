@@ -16,7 +16,7 @@ import time
 
 SKILL = os.path.expanduser("~/.hermes/skills/quarkclouddrive")
 CLI = os.path.join(SKILL, "scripts", "quark-drive.cjs")
-NODE_BIN = os.path.expanduser("~/.nvm/versions/node/v24.14.1/bin")
+NODE_BIN = "~/.nvm/versions/node/v24.14.1/bin"
 SESSION = "vodpipeline"
 
 
@@ -25,7 +25,7 @@ def run(args, timeout=600, desc="网盘操作"):
     env["PATH"] = NODE_BIN + ":" + env.get("PATH", "")
     cmd = ["node", CLI] + args + [
         "--session-input", desc, "--session-id", SESSION]
-    log = os.path.expanduser("~/.hermes/cache/scratch/quark_%d.log") % int(time.time() * 1000)
+    log = "~/.hermes/cache/scratch/quark_%d.log" % int(time.time() * 1000)
     with open(log, "w") as fh:
         p = subprocess.run(cmd, cwd=SKILL, env=env, stdout=fh,
                            stderr=subprocess.STDOUT, timeout=timeout)

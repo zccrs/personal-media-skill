@@ -4,13 +4,13 @@
 区别于 emby_client.py —— 那个是**外部片源**适配器（duof.tapcloud.cc，只读搜索/下载）。
 
 ⚠️ 地址必须走**内部 service 域名**：
-    http://server.cloud.lazycat.app.embysingle.lzcapp:8096
+    http://<EMBY_HOST>:8096
 子域名是 embysingle，但 manifest routes 里的 service 名是 `server`；
 写成 emby. / embysingle. 开头都连不上（HTTP 000）。
 应用是 network_mode: host，所以 http://192.168.3.20:8096 也通。
 
 ⚠️ 鉴权头是 `X-Emby-Token`。API key 由用户放在
-   /lzcapp/document//emby_key.txt（32位）。本模块只读，绝不打印。
+   <SHARE_DIR>/emby_key.txt（32位）。本模块只读，绝不打印。
 
 ⚠️ 这个 Emby 构建**没有 QuickConnect**（/emby/QuickConnect/* 全 404），
    微信/API 会话里 browser_vault_save_login 也返回 prompt_unavailable
@@ -26,8 +26,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-KEY_FILE = "/lzcapp/document//emby_key.txt"
-BASE = "http://server.cloud.lazycat.app.embysingle.lzcapp:8096"
+KEY_FILE = "<SHARE_DIR>/emby_key.txt"
+BASE = "http://<EMBY_HOST>:8096"
 
 
 def load_key(path=KEY_FILE):

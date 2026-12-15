@@ -15,12 +15,12 @@
 """
 import os, sys, json, time, datetime
 
-SK = os.path.expanduser("~/.hermes/skills/personal-media/scripts")
+SK = "~/.hermes/skills/personal-media/scripts"
 sys.path.insert(0, SK)
 import vod_core  # noqa
 import vod_follow as VF  # noqa
 
-ST = os.path.expanduser("~/.hermes/state/vod_notify.json")
+ST = "~/.hermes/state/vod_notify.json"
 DRY = "--dry-run" in sys.argv
 
 
@@ -35,9 +35,11 @@ def save(p, d):
 
 
 def fmt_cand(c):
-    sz = c.get("size") or ""
+    sz = vod_core.human_size(c.get("size_bytes") or c.get("size"))
+    br = c.get("bitrate_kbps")
+    brs = (f"~{br}k" if c.get("bitrate_est") else f"{br}k") if br else "?k"
     return (f"{c.get('group') or '?'} | {c.get('resolution')} "
-            f"{c.get('bit_depth')}bit | {c.get('bitrate_kbps') or '?'}k | "
+            f"{c.get('bit_depth')}bit | {brs} | "
             f"中字{'✓' if c.get('chinese_subs') else '✗'} | {sz}")
 
 
@@ -68,7 +70,8 @@ def main():
             continue
         ep = miss[0]
         cands = info["by_ep"].get(ep) or []
-        ranked = vod_core.rank(cands, is_anime=True)
+        # 与下载走同一条择优链路：best_for 返回 (best, 完整ranked)
+        best, ranked = VF.best_for(cands)
         if not ranked:
             msgs.append(f"⚠️《{info['rec'].get('name')}》E{ep:02d} 没有合格片源，"
                         f"要不要换来源/降低要求？请你定。")
@@ -80,8 +83,15 @@ def main():
         for _, c, w in ranked[:3]:
             lines.append(f"   · {fmt_cand(c)}  ← {'/'.join(w) or '基础分'}")
         lines.append(f"   ✅ 选：{best.get('title', '')[:70]}")
-        lines.append(f"   理由：{'、'.join(why) or '综合最优'}"
-                     f"（同分辨率下 10bit 优先；8bit 需码率大幅领先才翻盘）")
+        why_txt = "、".join(why) or "综合最优"
+        if len(ranked) > 1:
+            def _h(c):
+                try: return int((c.get("resolution") or "0x0").split("x")[-1])
+                except Exception: return 0
+            if _h(best) > _h(ranked[1][1]):
+                why_txt = f"分辨率主导({_h(best)}p＞{_h(ranked[1][1])}p)、" + why_txt
+        lines.append(f"   理由：{why_txt}"
+                     f"（同分辨率下 10bit 优先；8bit 需码率大幅领先才翻盘；~为按24min估算码率）")
         msgs.append("\n".join(lines))
         s["stages"]["selected"] = time.strftime("%F %T")
         s["batch_eps"] = sorted(miss)
@@ -103,6 +113,14 @@ def main():
                             + (f"，约 {gb:.1f} GB" if gb else "") + "。")
                 s["stages"]["batch_done"] = time.strftime("%F %T")
                 s["notified_eps"] = eps
+            elif not base and eps:
+                # 无蜜柑选定记录（如网盘分享直接点亮的新集）：按新集通知
+                rng = (f"E{min(eps):02d}" if len(eps) == 1
+                       else f"E{min(eps):02d}–E{max(eps):02d}")
+                msgs.append(f"🆕《{s.get('name')}》新集入库：{rng}"
+                            f"（{len(eps)} 集）。")
+                s["stages"]["batch_done"] = time.strftime("%F %T")
+                s["notified_eps"] = eps
         else:
             known = set(s.get("notified_eps") or [])
             new = [e for e in eps if e not in known]
@@ -112,7 +130,8 @@ def main():
                 msgs.append(f"🆕《{s.get('name')}》新集入库：{rng}（{len(new)} 集）。")
                 s["notified_eps"] = eps
 
-    save(ST, st)
+    if not DRY:
+        save(ST, st)
     out = "\n\n".join(msgs).strip()
     if out:
         print(out)

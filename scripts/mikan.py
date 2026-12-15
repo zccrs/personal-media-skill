@@ -21,7 +21,7 @@ import sys
 import time
 import urllib.parse
 
-PROXY = os.environ.get("LZC_PROXY", "http://169.254.107.18:8080/proxy/1")
+PROXY = os.environ.get("LZC_PROXY", "http://<PROXY_HOST>:8080/proxy/1")
 BEARER = os.environ.get("LZC_PROXY_BEARER", "")
 BASE = "https://mikanani.me"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "

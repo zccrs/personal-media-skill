@@ -11,14 +11,14 @@ sys.path.insert(0, os.environ.get("SKILL_115_SCRIPTS",
 from lib import get_client
 
 APPLY = "--apply" in sys.argv
-DL = os.path.expanduser("~/.hermes/state/vod_downloads.json")
-FO = os.path.expanduser("~/.hermes/state/vod_follow.json")
-LOG = os.path.expanduser("~/.hermes/cache/scratch/off_archive_auto.log")
+DL = "~/.hermes/state/vod_downloads.json"
+FO = "~/.hermes/state/vod_follow.json"
+LOG = "~/.hermes/cache/scratch/off_archive_auto.log"
 # Jellyfin 115 各库的真实网盘路径（不是根目录同名目录！）
-LIB = {"anime": "/<媒体根>/视频/动漫", "tv": "/<媒体根>/视频/电视剧",
-       "movie": "/<媒体根>/视频/电影"}
+LIB = {"anime": "/<USER_DIR>/视频/动漫", "tv": "/<USER_DIR>/视频/电视剧",
+       "movie": "/<USER_DIR>/视频/电影"}
 RECY = 3583216691355584212   # 115 回收站，搜索命中要排除
-MOUNT = "/lzcapp/document/.remotefs/"  # agent 侧挂载根
+MOUNT = "<M115_MOUNT>"  # agent 侧挂载根
 
 
 def log(m):
@@ -132,7 +132,7 @@ def cn_name(reg, d, folder_name):
 base = cid_of(LIB["anime"])
 BGM = {}
 try:
-    BGM = json.load(open(os.path.expanduser("~/.hermes/cache/scratch/bgm_ratings.json")))
+    BGM = json.load(open("~/.hermes/cache/scratch/bgm_ratings.json"))
 except Exception:
     pass
 
@@ -158,7 +158,7 @@ for key, d, t in todo:
                  "folder": folder, "show_cid": exist_cid, "season": season,
                  "ep": ep, "cn": cn, "new": new})
 
-json.dump(plan, open(os.path.expanduser("~/.hermes/cache/scratch/off_archive_plan.json"), "w"),
+json.dump(plan, open("~/.hermes/cache/scratch/off_archive_plan.json", "w"),
           ensure_ascii=False, indent=1)
 if not APPLY:
     log(f"DRY-RUN 结束，计划 {len(plan)} 条（加 --apply 执行）")
@@ -198,9 +198,16 @@ for p in plan:
     if good:
         dls[p["key"]]["archived"] = time.strftime("%Y-%m-%d %H:%M:%S")
         dls[p["key"]]["archive_fid"] = p["fid"]
+        # 归位成功即记入追番 downloaded，避免下一轮重复提交离线
+        rk = d.get("reg_key")
+        if rk and rk in fos:
+            ds = set(fos[rk].get("downloaded") or [])
+            ds.add(p["ep"])
+            fos[rk]["downloaded"] = sorted(ds)
         ok += 1
         log(f"  ✅ {p['key']} 归位并回读通过（{via}）")
     else:
         log(f"  ⚠️ {p['key']} 已 move/rename 但回读不符 kw={kw}: {str(hit)[:100]}")
 json.dump(dls, open(DL, "w"), ensure_ascii=False, indent=1)
+json.dump(fos, open(FO, "w"), ensure_ascii=False, indent=1)
 log(f"完成 {ok}/{len(plan)}")

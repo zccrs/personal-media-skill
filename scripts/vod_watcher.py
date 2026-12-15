@@ -20,11 +20,11 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from jellyfin_client import Jellyfin  # noqa: E402
 
-STATE = os.path.expanduser("~/.hermes/state/vod_requests.json")
-QUEUE = os.path.expanduser("~/.hermes/state/vod_downloads.json")
-STAGE = os.path.expanduser("~/.hermes/workspace/video_library_reorg/staging/vod")
+STATE = "~/.hermes/state/vod_requests.json"
+QUEUE = "~/.hermes/state/vod_downloads.json"
+STAGE = "~/.hermes/workspace/video_library_reorg/staging/vod"
 VOD_MARK = "新番点播"
-PROXY = os.environ.get("LZC_PROXY", "http://169.254.107.18:8080/proxy/1")
+PROXY = os.environ.get("LZC_PROXY", "http://<PROXY_HOST>:8080/proxy/1")
 BEARER = os.environ.get("LZC_PROXY_BEARER", "")
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")

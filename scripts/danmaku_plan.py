@@ -20,7 +20,10 @@ import sys
 import urllib.request
 
 def _cookies_path():
-    """B站 cookies 路径：env BILI_COOKIES > config.yaml sources.bilibili.cookies_file > ~/.bili-cookies.txt"""
+    """B站 cookies 路径：env BILI_COOKIES > config.yaml sources.bilibili.cookies_file > ~/.bili-cookies.txt
+
+    ⚠️ cron 运行环境 HOME=~/.hermes/home，兜底不能用 ~（会静默跑空）。
+    """
     p = os.environ.get("BILI_COOKIES")
     if p:
         return os.path.expanduser(p)
@@ -33,7 +36,7 @@ def _cookies_path():
             return os.path.expanduser(c["cookies_file"])
     except Exception:
         pass
-    return os.path.expanduser("~/.bili-cookies.txt")
+    return "~/.bili-cookies.txt"
 
 
 def opener():

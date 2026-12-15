@@ -34,6 +34,17 @@ def size_bytes(s):
         return 0
 
 
+def human_size(n):
+    try:
+        n = float(n)
+    except Exception:
+        return str(n or "?")
+    for u in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if n < 1024 or u == "TiB":
+            return f"{int(n)}B" if u == "B" else f"{n:.1f}{u}"
+        n /= 1024
+
+
 def parse(title, seeders=0, size="", url="", source="nyaa"):
     t = title
     tl = t.lower()

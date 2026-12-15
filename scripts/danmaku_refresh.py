@@ -15,10 +15,10 @@
 """
 import os, re, sys, json, time, subprocess, datetime, urllib.parse
 
-SK = os.path.expanduser("~/.hermes/skills/personal-media/scripts")
+SK = "~/.hermes/skills/personal-media/scripts"
 sys.path.insert(0, SK)
-STATE = os.path.expanduser("~/.hermes/state/danmaku_refresh.json")
-R = "/lzcapp/document//媒体库"
+STATE = "~/.hermes/state/danmaku_refresh.json"
+R = "<LIBRARY_ROOT>"
 DRY = "--dry-run" in sys.argv
 ALL = "--all" in sys.argv
 TODAY = datetime.date.today()
@@ -66,7 +66,8 @@ def due(rec):
 
 def main():
     st = load(STATE, {})
-    reg = load(os.path.expanduser("~/.hermes/state/vod_follow.json"), {})
+    reg = load("~/.hermes/state/vod_follow.json", {})
+    strm = load("~/.hermes/state/vod_strm.json", {})
     # 候选：追番登记的 + 状态表里已知的
     shows = {}
     for k, v in reg.items():
@@ -80,36 +81,62 @@ def main():
     changed = []
     for p, v in sorted(shows.items()):
         rec = st.setdefault(p, {})
+        # airing 判定：显式标志 > vod_strm 的 RELEASING 状态（在播/近30天有新集）
+        if "airing" not in rec:
+            base = re.sub(r"\s*\{tmdb-\d+\}", "", os.path.basename(p))
+            base = re.sub(r"\s*\(\d{4}\)\s*$", "", base).strip()
+            status = next((m.get("status") for k, m in strm.items()
+                           if k == base or base in k or k in base), None)
+            rec["airing"] = bool(v.get("airing")) or status == "RELEASING"
         if not due(rec):
             continue
-        sid = rec.get("season_id") or v.get("bili_season_id")
-        if not sid:
-            print(f"  ⚠️ 缺 B站 season_id，跳过: {os.path.basename(p)[:40]}")
+        # 片源映射：seasons{本地季:B站season_id} > 单季 season_id > UP主投稿 BV
+        specs = []
+        seasons = rec.get("seasons") or v.get("seasons")
+        if seasons:
+            specs = [("--season", f"{k}:{sid}") for k, sid in sorted(seasons.items())]
+        else:
+            sn = rec.get("season") or v.get("season") or 1
+            sid = rec.get("season_id") or v.get("bili_season_id")
+            bv = rec.get("bili_bv") or v.get("bili_bv")
+            if sid:
+                specs = [("--season", f"{sn}:{sid}")]
+            elif bv:
+                specs = [("--bv", f"{sn}:{bv}")]
+        if not specs:
+            print(f"  ⚠️ 缺 B站 season_id/BV，跳过: {os.path.basename(p)[:40]}")
             continue
         vids = real_videos(p)
         if not vids: continue
-        eps = rec.setdefault("eps", {})
-        n_up = 0
+        # 刷新前快照所有集的本地条数（一次 plan 覆盖整季，不能只比第一集）
+        olds = {}
         for vp in vids:
             m = re.search(r"S(\d+)E(\d+)", os.path.basename(vp))
             if not m: continue
-            key = f"S{int(m.group(1)):02d}E{int(m.group(2)):02d}"
             xml = os.path.splitext(vp)[0] + ".xml"
-            old = count_xml(xml) if os.path.isfile(xml) else 0
-            # 用 danmaku_plan + apply 走既有链路（含分P偏移/裁剪）
-            plan_f = fos.path.expanduser("~/.hermes/cache/scratch/dmr_{abs(hash(p))%99999}.json")
-            r = subprocess.run([sys.executable, f"{SK}/danmaku_plan.py",
-                                "--series-dir", p, "--season", f"{m.group(1)}:{sid}",
-                                "--out", plan_f], capture_output=True, timeout=300)
-            if not os.path.isfile(plan_f): continue
-            r2 = subprocess.run([sys.executable, f"{SK}/danmaku_apply.py", plan_f],
-                                capture_output=True, timeout=600)
+            olds[vp] = (f"S{int(m.group(1)):02d}E{int(m.group(2)):02d}",
+                        count_xml(xml) if os.path.isfile(xml) else 0)
+        if not olds: continue
+        # 用 danmaku_plan + apply 走既有链路（含分P偏移/裁剪/条数守卫）
+        plan_f = f"~/.hermes/cache/scratch/dmr_{abs(hash(p))%99999}.json"
+        cmd = [sys.executable, f"{SK}/danmaku_plan.py", "--series-dir", p]
+        for flag, spec in specs:
+            cmd += [flag, spec]
+        cmd += ["--out", plan_f]
+        subprocess.run(cmd, capture_output=True, timeout=300)
+        if not os.path.isfile(plan_f): continue
+        acmd = [sys.executable, f"{SK}/danmaku_apply.py", plan_f]
+        if DRY: acmd.append("--dry-run")
+        subprocess.run(acmd, capture_output=True, timeout=600)
+        eps = rec.setdefault("eps", {})
+        n_up = 0
+        for vp, (key, old) in olds.items():
+            xml = os.path.splitext(vp)[0] + ".xml"
             new = count_xml(xml)
             if new > old:
                 n_up += 1
                 changed.append((os.path.basename(p), key, old, new))
             eps[key] = {"count": max(old, new), "checked": TODAY.isoformat()}
-            break                      # 一次 plan 覆盖整季，逐集循环只需跑一次
         rec["last_check"] = TODAY.isoformat()
         if n_up: print(f"  ✅ {os.path.basename(p)[:40]} 更新 {n_up} 处")
     save(STATE, st)

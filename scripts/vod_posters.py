@@ -9,13 +9,13 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, os.path.expanduser("~/.hermes/skills/personal-media/scripts"))
+sys.path.insert(0, "~/.hermes/skills/personal-media/scripts")
 import mikan  # noqa: E402
 
-DEST = ("/lzcapp/document/.remotefs/"
-        "/<媒体根>/视频/新番点播")
-WORK = os.path.expanduser("~/.hermes/workspace/video_library_reorg")
-LOG = os.path.expanduser("~/.hermes/state/vod_poster_progress.json")
+DEST = ("<QUARK_MOUNT>"
+        "/<USER_DIR>/视频/新番点播")
+WORK = "~/.hermes/workspace/video_library_reorg"
+LOG = "~/.hermes/state/vod_poster_progress.json"
 
 
 def fetch(url, out):
@@ -40,7 +40,7 @@ def fetch(url, out):
 
 
 def main():
-    st = json.load(open(os.path.expanduser("~/.hermes/state/vod_strm.json"), encoding="utf-8"))
+    st = json.load(open("~/.hermes/state/vod_strm.json", encoding="utf-8"))
     al = json.load(open(f"{WORK}/season_2026fall.json", encoding="utf-8"))
     mk = json.load(open(f"{WORK}/mikan_2026fall.json", encoding="utf-8"))
     cov = {}
