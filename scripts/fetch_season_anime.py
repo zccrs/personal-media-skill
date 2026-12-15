@@ -102,10 +102,17 @@ def main():
         t = m.get("title") or {}
         native = t.get("native") or ""
         cn = (cnmap.get(native) or {}).get("cn")
+        # bangumi_cn() 在 name_cn 缺失时会兜底成日文原名（cn == native），同样算未命中
+        if cn and cn == native:
+            cn = None
         row = {
             "anilist_id": m.get("id"),
             "mal_id": m.get("idMal"),
-            "title_cn": cn or t.get("english") or t.get("romaji"),
+            # 🔴 不再 silent fallback 到 english/romaji 冒充中文名：
+            # 拿不到中文名时保留原始标题并标 needs_zh=True，交给后续补救流程
+            # （Bangumi 搜索 / meta_zh）补中文，否则点播目录会 95% 是英文名。
+            "title_cn": cn or t.get("romaji") or native,
+            "needs_zh": not cn,
             "title_jp": native,
             "title_romaji": t.get("romaji"),
             "episodes": m.get("episodes"),
@@ -125,17 +132,29 @@ def main():
         }
         rows.append(row)
 
+    pending = [r for r in rows if r["needs_zh"]]
     print(f"{year} {season}: {len(rows)} 部（Bangumi中文名命中 "
-          f"{sum(1 for r in rows if r['bgm_id'])} 部）\n")
+          f"{sum(1 for r in rows if r['bgm_id'])} 部，"
+          f"缺中文名待补救 {len(pending)} 部）\n")
     for r in rows[:25]:
         ne = r.get("next_ep") or {}
         nxt = f" 下一集E{ne.get('episode')}" if ne else ""
-        print(f"  {str(r['title_cn'])[:22]:24s} ep={str(r['episodes']):>4} "
+        flag = "⚠待中文 " if r["needs_zh"] else ""
+        print(f"  {flag}{str(r['title_cn'])[:22]:24s} ep={str(r['episodes']):>4} "
               f"{r['status']:12s} 分{str(r['score']):>3} {r.get('weekday') or '':4s}{nxt}")
     if out:
         with open(out, "w", encoding="utf-8") as fh:
             json.dump(rows, fh, ensure_ascii=False, indent=1)
         print("\n已写入", out)
+        if pending:
+            ppath = out + ".needs_zh.json"
+            with open(ppath, "w", encoding="utf-8") as fh:
+                json.dump(pending, fh, ensure_ascii=False, indent=1)
+            print(f"⚠ {len(pending)} 部缺中文名（needs_zh）→ {ppath}，"
+                  f"请用 Bangumi 搜索等补救流程补中文后再入库")
+    elif pending:
+        print(f"\n⚠ {len(pending)} 部缺中文名（needs_zh=True），未写 pending 文件"
+              f"（加 --out 可导出 .needs_zh.json）", file=sys.stderr)
 
 
 if __name__ == "__main__":

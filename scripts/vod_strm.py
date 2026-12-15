@@ -5,9 +5,11 @@
 MediaSources.Protocol='Http'，播放时会跟随 302 —— 这正是小雅 alist 的机制。
 所以不再需要占位卡 mp4。
 
-.strm 内容是一个「点播重定向」URL，后续由 302 服务解析：
-  命中网盘已有文件 → 取直链 → 302 跳转
-  未命中 → 触发下载（本阶段先只做展示，播放链路后续接）
+.strm 内容是懒猫 WebDAV 的 HTTP 直链（实测 SupportsDirectPlay=True）：
+  http://169.254.107.18:8080/dav/1/.remotefs/115-115-cloud-drive/<媒体根>/视频/<路径>.mkv
+文件下载到位后即可播；凭据从环境变量 DAV_USER / DAV_PW 读，不写死。
+（旧方案「strm 拼网盘文件路径」已实测不可播：Jellyfin 报
+ Ignoring invalid or non-remote .strm path，DirectPlay=False。）
 
 用法:
   python vod_strm.py --year 2026 --season 秋 --apply
@@ -20,19 +22,35 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 STATE = os.path.expanduser("~/.hermes/state/vod_strm.json")
 WORK = os.path.expanduser("~/.hermes/workspace/video_library_reorg")
-# 302 服务将来的入口（本阶段仅占位，播放链路后续实现）
-VOD_BASE = os.environ.get("VOD_REDIRECT_BASE", "http://vod.lzcapp:8099")
-# ★ strm 目标：网盘真实视频的「Jellyfin 可见路径」。
-# 旧做法指向 VOD_BASE 的解析服务，但那个服务从未实现 ⇒ 全部死链。
-# 现在直接指规范预期路径：文件下载到位后自动可播，无需任何中间服务。
-NET_VIDEO_JF = os.environ.get(
-    "NET_VIDEO_JF",
-    "/lzcapp/media/RemoteFS/<user>/QuarkUC-quark-uc-cloud-drive/<媒体根>/视频/动漫")
+# ★ strm 目标：懒猫 WebDAV 的 HTTP 直链（实测可播）。
+# 🔴 Jellyfin 的 strm 只认远程 URL：写本地/网盘文件路径会被
+#    「Ignoring invalid or non-remote .strm path」忽略，DirectPlay=False 不可播。
+# 实测可用形式（PlaybackInfo 返回 SupportsDirectPlay=True / DirectStream=True）：
+#   http://169.254.107.18:8080/dav/1/.remotefs/115-115-cloud-drive/<媒体根>/视频/<路径>.mkv
+# 路径按段 URL 编码（quote，保留 /）。凭据只从环境变量读，绝不写死在代码里。
+DAV_BASE = os.environ.get("VOD_DAV_BASE", "http://169.254.107.18:8080/dav/1")
+DAV_ROOT = os.environ.get(
+    "VOD_DAV_ROOT", "/.remotefs/115-115-cloud-drive/<媒体根>/视频/动漫")
+DAV_USER = os.environ.get("DAV_USER", "")
+DAV_PW = os.environ.get("DAV_PW", "")  # 为空则拼不带凭据的直链
+
+
+def dav_url(rel_path):
+    """把 DAV_ROOT 下的相对路径拼成 WebDAV HTTP 直链，路径按段 URL 编码。"""
+    full = DAV_ROOT.rstrip("/") + "/" + rel_path.lstrip("/")
+    encoded = urllib.parse.quote(full, safe="/")
+    auth = ""
+    if DAV_PW:
+        auth = (urllib.parse.quote(DAV_USER, safe="") + ":"
+                + urllib.parse.quote(DAV_PW, safe="") + "@")
+    scheme, rest = DAV_BASE.split("://", 1)
+    return f"{scheme}://{auth}{rest.rstrip('/')}{encoded}"
 
 
 def load(p, d):
@@ -176,7 +194,8 @@ def build_one(r, dest, apply=False):
     mid = r.get("mikan_id") or ""
     for ep in range(1, n + 1):
         base = f"{title} - S{sn:02d}E{ep:02d}"
-        url = os.path.join(NET_VIDEO_JF, folder, f"Season {sn:02d}", base + ".mkv")
+        # 🔴 strm 内容必须是 WebDAV HTTP 直链（按段 URL 编码），不能拼文件路径
+        url = dav_url("/".join([folder, f"Season {sn:02d}", base + ".mkv"]))
         with open(os.path.join(sea_dir, base + ".strm"), "w", encoding="utf-8") as fh:
             fh.write(url + "\n")
         with open(os.path.join(sea_dir, base + ".nfo"), "w", encoding="utf-8") as fh:

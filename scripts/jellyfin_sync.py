@@ -36,7 +36,7 @@ def wait_scan(j, key="RefreshMediaLibrary", max_wait=900, log=print):
         code, tasks = j._req("GET", "/ScheduledTasks")
         if code != 200 or not isinstance(tasks, list):
             return False
-        st = next((x for x in tasks if x.get("Key") == key), None)
+        st = next((x for x in tasks if x.get("Key") in (key, "RefreshLibrary", "RefreshMediaLibrary")), None)
         if st is None or st.get("State") != "Running":
             return True
         time.sleep(15)

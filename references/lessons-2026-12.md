@@ -55,3 +55,24 @@
 ## 大批量补全（2026-12-14）
 - DBD-Raws 有 Re:Zero/鬼灭 全季+剧场版 **简繁外挂 HEVC-10bit BDRip 合集**（nyaa.si RSS 可查，id 在 `<guid>`/download 链接而非 view link）。鬼灭游郭篇无 DBD 中文合集 ⇒ 用 Erai-raws 多语字幕版。
 - ~186GiB 用 sequential aria2 队列（download_queue.sh，.done_<id> 标记）+ LLM 看门狗 cron 整理上传夸克（mapping.json 种子→作品）。aria2 falloc 预分配让 du 偏大，真实进度看日志百分比。
+
+## 2026-12-15 青之箱 S1 归档：扫库等待与部分 listing
+- 🔴 本服务器扫库任务 Key 是 **`RefreshLibrary`**（不是 RefreshMediaLibrary）。
+  `wait_scan` 旧默认 key 找不到任务会**立即返回 True**（假完工）。已修为两个 key 都匹配。
+- 全库扫描会陷进「新番点播」几千个 strm 的探测泥潭（每个 strm 一条 WRN + TheIntroDB 联网调用），
+  48% 卡几十分钟。单部归档后用**定向 item refresh**（POST /Items/{seriesId}/Refresh）才是快路径；
+  全库交给每日 04:30 兜底 cron。停掉跑飞的全库扫描：DELETE /ScheduledTasks/Running/{taskId}。
+- 🔴 FUSE 挂载在负载下会返回**部分目录 listing** ⇒ 一次定向 refresh 只入库一部分新集
+  （实测 5→8→11→14→17→21→25）。**循环 refresh 直到集数达标**，每轮等 RefreshLibrary Idle。
+- `/Environment/DirectoryContents` 必须带 **IncludeFiles=true&IncludeDirectories=true**，
+  否则对任何路径（连 / ）都返回 []，极易误判成「挂载掉了」。
+- 日志端点有时忽略 Range 头返回整个文件（urllib IncompleteRead）⇒ 用 curl 下载再 grep。
+- 弹幕不必等 DanmuScanLibrary 全库跑完：同名 XML 上传后 `/api/danmu/{eid}/raw` 即时可取
+  （实测 20 集 2414~3600 条全通）。
+
+## 2026-12-15 cron 凭据断供事故（看门狗修复）
+- 11:05 的脚本重构把 `LZC_PROXY_BEARER` 改成硬依赖（`${VAR:?}`），但 cron 环境与网关 environ 都不带该变量 ⇒ 新番点播触发器（每分钟）、收藏即追番（每30分钟）、商店审核监控全部连续失败；代理无 Bearer 实测 401，有 Bearer 200。
+- 修法（ additive，不碰硬校验语义）：新建 `~/.hermes/state/lzc_proxy.env`（0600，仅含 LZC_PROXY_BEARER），在 vod_watch.sh / vod_follow_tick.sh 的 export 行前加「env 为空则 source 该文件」兜底。env 优先，将来 cron 配置供 env 时自动让位。
+- 验证：12:04 点播触发器 cron 实跑恢复 silent；vod_follow_tick.sh 以 `env -u LZC_PROXY_BEARER` 手动跑 exit 0。
+- ⚠️ store_review_watch.py / anirss_store_check.py 同根因仍坏（Python 直读 os.environ，无兜底），属商店域，留给对应会话用同一 env 文件修。
+- 教训：把凭据从代码挪到 env 时，必须同时确认 cron 执行环境真的供应该 env，否则等于全线停摆；改完要等一次真实 cron 触发验证，不能只 bash -n。

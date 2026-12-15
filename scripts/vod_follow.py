@@ -213,12 +213,14 @@ def start_dl(rec, ep, cand):
     return q[key]
 
 
-def run(limit=1):
+def run(limit=0):
+    """limit<=0 表示不限每轮集数（用户明确要求：离线下载不限量）。"""
     pl = plan(verbose=False)
     started = 0
+    unlimited = limit <= 0
     for key, info in pl.items():
         for ep in info["missing"]:
-            if started >= limit:
+            if not unlimited and started >= limit:
                 break
             cand = best_for(info["by_ep"][ep])
             if not cand:
@@ -231,7 +233,7 @@ def run(limit=1):
                       f"E{ep:02d} 开始下载\n   {cand['title'][:86]}\n"
                       f"   {cand.get('size')} | {cand['resolution']} "
                       f"{cand['bit_depth']}bit 中字={cand['chinese_subs']}")
-        if started >= limit:
+        if not unlimited and started >= limit:
             break
     if not started:
         print("无待下载集")

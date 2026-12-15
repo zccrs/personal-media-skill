@@ -88,6 +88,9 @@ sources and filing it into a clean, scraper-friendly library. Everything persona
 - `scripts/jellyfin_client.py` — Jellyfin API (auth, **userId-aware** queries, refresh).
 - `scripts/jellyfin_sync.py` — one-shot hook: refresh → wait → danmaku scan → rebuild
   season collections. `--name` / `--all --quiet` / `--collections-only`.
+- `scripts/content_filter.py` — 入库过滤（低分 / 儿童幼儿向 / 成人向），人工名单按名字匹配。
+- `scripts/vod_new_quarter.py` — 自动开新季度：抓新番 → 过滤 → 建季度目录 → 建季度库 →
+  更新显示顺序 → 扫库。`--apply` 落地，`--use-cache` 离线验证，`--quarter Y SEASON` 指定季。
 
 ## Serving the library to players (Jellyfin)
 Hand the organized netdisk folders to **one self-hosted Jellyfin** so every client
@@ -107,6 +110,15 @@ Non-negotiables (all learned the hard way — full detail in
   local XML. Turn off `EnableEpisodeCountSame` or multi-season shows silently get none.
 - Never match Specials by episode number — name-only, or you attach main-story danmaku
   to the wrong bonus episode.
+
+## 🔴 点播过滤：儿童/幼儿向排除名单（kids-shows-exclude.json）
+名单文件：[references/kids-shows-exclude.json](references/kids-shows-exclude.json)（`names` 数组，人工审阅维护）。
+- **为什么需要名单**：元数据 genre 严重漏标 —— 实测 2319 条里只有 6 条标了「儿童」，
+  只靠 genre 过滤会漏掉绝大多数儿童/幼儿向番。
+- **怎么用**：对 Jellyfin 显示名做 strip 后与 `names` **完全匹配**即排除；
+  同时叠加 genre 含 儿童/幼儿/Kids/Children 的自动规则兜底。
+- **配合评分门槛**：与「评分 < 5 不放」的过滤规则一起用 —— 先过儿童名单，再过评分门槛。
+- **维护**：新增番剧命中儿童/幼儿向、或改名/出新名时，把新显示名追加进 `names`。
 
 ## References
 - `references/quality-criteria.md` — how to judge quality (4K-restored/clean/10bit/HDR/bitrate).
@@ -196,6 +208,8 @@ Welsh & Shedar(隐) ↔ 苍蓝传承 (显)   同 tmdb 335788
 
 ## ★ 国产动画的 AniList 标题是拼音，正确中文在 nfo 原名里
 `fetch_season_anime.py` 拿 AniList 的 `title.romaji`，国产番就是拼音：
+（2026-12-15 起：拿不到 Bangumi 中文名时**不再兜底 english/romaji**，
+而是保留原始标题并标 `needs_zh=True`，`--out` 时另导出 `<out>.needs_zh.json` 待补救清单。）
 `Bai Ri Cheng Wang` / `Wanmei Shijie 7` / `Xi Yangyang Yu Hui Tailang …`
 而 `tvshow.nfo` 的 `<originaltitle>` 正是正确中文（百日成王 / 完美世界 第七季）。
 批量转中文的安全做法：取 originaltitle → **先剔除假名**（日文）→ **再剔除日文专用汉字**
@@ -280,3 +294,61 @@ Duel Masters LOST …       → 决斗大师 LOST ～忘却的太阳～
 agent 侧真实路径是 `/lzcapp/document/<共享目录>/…`。
 拿 Path 直接 `os.path.isdir()` 会全部判 False（脚本静默跑空、计划数 0）⇒
 读写本地文件前先 `.replace("/lzcapp/document/<user>/", "/lzcapp/document/")`。
+
+## 🔴 扫库卡死的第二个元凶：TheIntroDB 逐集联网
+
+`intro-skipper` 之外，**TheIntroDB 插件**也会对每一集发 HTTPS 请求。
+本环境到 `api.theintrodb.org` 的 **SSL 握手会失败**，每集都要等超时 ⇒
+扫库进度到 95% 后变爬行（实测 4 分钟只推进 24%）。
+
+关掉这 5 个开关（`EnableIntro/EnableRecap/EnableCredits/EnablePreview/EnableOnDemandFetch`）
+后同一个库几分钟扫完。**做片头片尾时再开回来**，改完必须停扫库再重开。
+
+## 🔴 新建目录后 Jellyfin 报 DirectoryNotFound ≠ 网络问题
+
+网盘 FUSE 的**视图有延迟**：agent 侧刚建的目录，Jellyfin 侧几分钟后才可见。
+此时扫库日志是 `System.IO.DirectoryNotFoundException: Could not find a part of the path`，
+**不是** strm 取不到流。两种报错要分清：
+
+| 日志 | 含义 | 处置 |
+|---|---|---|
+| `DirectoryNotFoundException` | 文件/目录在 JF 视图里还不可见 | 等几分钟重扫 |
+| `ffprobe failed - streams and format are both null` | 真的取不到流 | 查 URL 可达性/认证 |
+
+⚠️ 用新建的测试库做可播性对照实验时，**必须先确认 JF 能看见文件**，
+否则会把「视图延迟」误判成「网络不通」。
+
+## ⭐ 媒体库显示顺序在 Configuration.OrderedViews
+
+不在 `LibraryOptions`，也不在 DisplayPreferences。
+`GET /Users/{uid}` → `Configuration.OrderedViews`（ItemId 数组），
+改完 `POST /Users/{uid}/Configuration` 整个配置对象回写（204）。
+`DisplayPreferences` 的 `CustomPrefs` 是空的，别在那里找。
+
+## ⭐ 新季度必须自动开库，否则下一季不会自己出现
+
+`fetch_season_anime.py` **只抓元数据**，不建目录也不建库。
+`vod_new_quarter.py` 补上这一环：算当前季+下一季（提前 45 天）→ 抓 AniList（**连接间歇性失败，必须重试**）
+→ `content_filter` 过滤 → 建 `XXXX年-X季番` 目录 → 建同名季度库 → 更新 OrderedViews → 扫库。
+
+⚠️ 两个坑：
+- **未开播的不建占位**（`build_one` 对 `aired_count<=0` 返回「尚未开播」）。
+  所以新一季刚建库时只有少数已开播的条目，这是正常的，随开播由 cron 补齐。
+- **抓取为空时不要建空库**，否则客户端多一堆空季度。
+
+挂 cron 每周跑即可（`~/.hermes/scripts/vod_quarter_weekly.py`，无新季度时 stdout 空 = 静默）。
+
+## ⭐ 入库过滤要用人工名单，不能只信 AniList 的 genres
+
+`content_filter.py` 是常驻模块：低分 <5 / 儿童幼儿向 / 🔞成人向。
+**AniList 的 genres 极不可靠** —— 2319 部里只有 6 部标了儿童向，
+靠 genre 会漏掉绝大多数。所以名单由人工逐条判定后固化在 `references/`，
+**按名字匹配，禁止手工数索引**。
+
+验收口径：**查「当前库里还有没有名单上的作品」**，而不是数回收站有多少
+（回收目录可能是英文名，按中文名匹配会严重少算）。
+
+## 🔴 Bangumi 必须直连，走代理会超时
+
+`api.bgm.tv` 经实例代理稳定超时（25s/20s/15s 全失败），**直连 200、约 2 秒**。
+而 AniList 相反：直连不通、只能走代理。两者别用同一套网络策略。
