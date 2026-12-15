@@ -26,7 +26,7 @@ RunTimeTicks=None  Size=152      ← 这是 strm 文件自身大小，不是视�
 |---|---|
 | 已有真实视频（动漫/电视剧/电影） | **库路径直接指网盘视频目录**，不用 strm。元数据存 Jellyfin 内部库（关掉“写入媒体目录”） |
 | 未下载的点播目录（展示用） | 本地 nfo+海报+strm 占位，**当目录用**；想看就下载，下载后到真实库里播 |
-| 真要用 strm 播 | 必须有 **HTTP URL**：懒猫 WebDAV 直链（已实测可播，见 §12.0）或 AList/小雅/nginx 文件服务 |
+| 真要用 strm 播 | 必须有 **HTTP URL**，且该地址要 **Jellyfin 容器自己路由得到**。✅ 已用真实字节验证：AList `/d/` 直链（§12.0b）。❌ 懒猫 WebDAV link-local 直链不可播（§12.0 已废弃） |
 
 本地化对**未下载的大目录**收益最大（成千上千 nfo/strm 不再反复读网盘）；
 对已有真实视频的库，改 strm 反而**把能播的库改坏**。
@@ -81,8 +81,9 @@ GET /Environment/Drives
   （按段 URL 编码；🔴 不能写文件路径，见顶部与 §12.0）。
 - 附属（字幕 `.ass/.srt`、弹幕 `.xml`）一并复制到本地同名位置。
 
-视频仍在网盘。strm 指 WebDAV 直链，文件下载到位后即可播；尚未下载的集指向
-**规范预期路径对应的 URL**，日后文件落到那个位置即自动可播。
+视频仍在网盘。strm 必须指 **Jellyfin 容器路由得到的 HTTP 直链**（✅ AList `/d/`，见 §12.0b）；
+文件下载到位后即可播。尚未下载的集指向**规范预期路径对应的 URL**，日后文件落到那个位置即自动可播。
+⚠️ 不要指向懒猫 WebDAV 的 link-local 地址——Jellyfin 到不了，见 §12.0 废弃说明。
 
 规模参考：166 部点播 + 7 部动漫 + 电影/电视剧，本地仅 **134MB**（几乎全是海报）。
 
@@ -232,13 +233,13 @@ Jellyfin 接受 strm 且 `SupportsDirectPlay=True` **不代表 URL 可达**（�
 
 ~~改成本方案的「strm → 网盘真实文件路径」后，死链问题自然消除。~~
 🔴 后续实测推翻：strm 拼**文件路径**会被 Jellyfin 忽略（non-remote），
-正确修法是拼**懒猫 WebDAV HTTP 直链**（见 §12.0）。
+正确修法是拼**Jellyfin 容器路由得到的 HTTP 直链**（✅ AList `/d/`，见 §12.0b；❌ 懒猫 WebDAV 已废弃，见 §12.0）。
 
 ## 12. 本轮点播库改造教训（2026-12-15，每条一句话规则 + 为什么）
 
-### 12.0 ★ strm 可播的唯一已实测方案：懒猫 WebDAV HTTP 直链
-**规则**：strm 内容拼 `http://169.254.107.18:8080/dav/1/.remotefs/115-115-cloud-drive/<媒体根>/视频/<路径>.mkv`，路径按段 `quote`（保留 `/`），凭据从环境变量 `DAV_PW` 读、不写死。
-**为什么**：文件路径 strm 被 Jellyfin 报 `Ignoring invalid or non-remote .strm path`（DirectPlay=False 不可播）；而这种 http 直链实测 `PlaybackInfo` 返回 `SupportsDirectPlay=True`、`SupportsDirectStream=True`。`vod_strm.py` 已按此实现（`dav_url()`）。
+### 12.0 ❌ 已废弃：懒猫 WebDAV HTTP 直链（曾误记为「已实测可播」）
+**原方案**：strm 内容拼 `http://169.254.107.18:8080/dav/1/.remotefs/115-115-cloud-drive/<媒体根>/视频/<路径>.mkv`，路径按段 `quote`（保留 `/`），凭据从环境变量 `DAV_PW` 读、不写死。
+**为什么废弃**：见下方更正块——Jellyfin 容器路由不到该 link-local 地址，TCP 层就超时。`vod_strm.py` 的 `dav_url()` 保留但**不要用它生成生产 strm**。
 
 > 🔴🔴 **2026-12-15 晚更正：上面「已实测可播」是假阳性，WebDAV 直链方案实际不可播。**
 > 当时的「实测」只看了 `PlaybackInfo` 元数据（正是 §11 警告的陷阱）。看门狗当晚做了真实播放验证：
@@ -252,6 +253,39 @@ Jellyfin 接受 strm 且 `SupportsDirectPlay=True` **不代表 URL 可达**（�
 > （如用户的 AList `alist.zcc.rs` 签名直链），或按 SKILL.md 主口径**把真实视频库指回网盘 FUSE 目录**
 > （注意：换库路径会清空合集引用；且 §12.6 记录过远端目录拖死扫库的问题，需权衡）。
 > **教训：判可播必须触发真实转码/拉流并读 FFmpeg.Transcode-*.log，PlaybackInfo 的 DP=True 一律不算数。**
+
+### 12.0b ✅ 已用真实字节验证的 HTTP 文件服务：AList `/d/` 直链
+
+局域网内若有 AList（本例 `http://192.168.3.2:5678`，`version=小雅魔改版`），
+它的 **`/d/` 直链可给 Jellyfin 当 strm 目标**，因为 AList 在**服务端**生成上游签名。
+
+| 路径 | 行为 |
+|---|---|
+| `/d/<路径>` | 302 → 上游真实地址（115 CDN 等），**guest 免认证可取** |
+| `/p/<路径>` | 代理，流量过 AList 本机；本例被 nginx 挡 **403** |
+| `/api/fs/search` | 本例也被 nginx 挡 **403**，只能逐层 `fs/list` |
+| `/dav/` | **401 + `WWW-Authenticate: Basic realm="alist"`** |
+
+**为什么 `/dav` 用不了而 `/d/` 能用**：AList 的 WebDAV 要求**该用户设有密码**；
+`guest` 是 `password:""` 的免密游客，Basic 认证过不去（空密码/`Bearer guest`/加 UA 全 401）。
+`/webdav/`、`/dav1/` 等返 200 但 `content-type: text/html`，是 SPA 首页兜底，**不是 DAV**。
+
+**实测证据链**（真视频，非 strm）：
+```
+GET /d/动漫/合集（115）/Q/全职猎人 (2011) {tmdb-46298}/Season 1/…S01E01….mkv
+→ HTTP 206 | Content-Range: bytes 0-131071/6110085617
+→ 魔数 1a45dfa3（Matroska）| 落地 https://cdnfhnfile.115cdn.net/…
+```
+
+🔴 **这解开了「自己取 115 直链全 403 invalid signature」的死结**：签名必须由
+持有 cookie 的服务端带正确 UA 生成，agent 自己拼 URL 拿不到有效签名。
+
+🔴 **URL 必须按段编码**：路径含中文/空格/`{}`/全角括号，直接拼进 curl 会
+`URL rejected: Malformed input to a URL function`；用 `quote(path, safe="/")`。
+
+⚠️ **挂载归属要看清**：小雅那台的 `🏷️我的115分享`/`🌀我的夸克分享` 是**作者自己的
+分享账号**，不是用户网盘；用户的 `<媒体根>` 目录不在其中。要挂用户自己的盘，
+需在 AList 后台加存储（115 Cloud 驱动 + cookie，根文件夹 ID 留 0 即挂全盘根）。
 
 ### 12.1 季度目录 = 库根目录
 **规则**：每个季度目录本身就是一个 Jellyfin 库的根目录（一季度一库），点播所有季度子目录必须都在同一个点播根目录之内（用户硬要求）。

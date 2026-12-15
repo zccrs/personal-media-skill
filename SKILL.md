@@ -120,6 +120,172 @@ Non-negotiables (all learned the hard way — full detail in
 - **配合评分门槛**：与「评分 < 5 不放」的过滤规则一起用 —— 先过儿童名单，再过评分门槛。
 - **维护**：新增番剧命中儿童/幼儿向、或改名/出新名时，把新显示名追加进 `names`。
 
+## 🔴 小雅/AList 只当「片源 + tmdb 参考」，成品必须落自己的网盘
+
+用户口径（2026-12-15 明确）：**小雅那台 AList 只是找片和核对 tmdb 的参考**。
+若它那里有更好的版本，可以**通过它拿直链**，但**必须下载进我们自己的网盘**
+（夸克优先、115 fallback）——因为**别人库里的资源随时会失效**，不能长期依赖。
+
+⇒ 禁止把生产 strm 长期指向小雅；禁止用「小雅有」当作「已入库」。
+⇒ 也不要做「两边重合度量化去重」这类分析，用户不需要。
+
+**它的库长什么样**（便于找片）：`/动漫/合集（115）/<A-Z>/中文名 (年份) {tmdb-ID}/Season NN/`
+命名与本技能规范一致，可直接按 tmdb ID 核对是否同一部；里面是**真视频**
+（实测 `全职猎人 S01E01.mkv` 6.1GB，配套 `.ass`/`.nfo`/缩略图）。
+
+**取直链**：`GET <base>/d/<URL编码后的路径>` → 302 → 上游 CDN 签名地址。
+- 🔴 路径含中文/空格/`{}`/全角括号，**必须 `quote(path, safe="/")`**，
+  否则 curl 报 `URL rejected: Malformed input to a URL function`。
+- 🔴 `/p/`（代理）与 `/api/fs/search` 常被反代挡成 **403**，只能逐层 `POST /api/fs/list`。
+- 🔴 `/dav/` 是 **401 Basic realm="alist"**：AList 的 WebDAV 要求该用户**设有密码**，
+  `guest` 是空密码游客 ⇒ Basic 过不去。`/webdav/` 等返 200 但是 SPA 首页 HTML，不是 DAV。
+- ⭐ **这解开了「自己拼 115 直链全 403 invalid signature」的死结**：签名必须由
+  持 cookie 的服务端带正确 UA 生成，agent 自己拼拿不到有效签名。
+- 实测下载速度 **18.3 MiB/s**（6.1GB 单集约 5 分钟），本地中转再上传网盘可行。
+
+**入库路线**：拿到直链后 → 115 `clouddownload_task_add_url`（服务端直取，最省带宽）
+或本地下载后上传夸克 → **按命名规范归位** → 回读字节数 → 全局扫库。
+⚠️ 115 离线不会落到指定 cid，完成后必须 `fs_rename`+`fs_move` 归位并回读。
+
+### 🔴🔴 大文件一律走网盘离线下载，禁止「本地下载→写挂载」绕路
+
+用户口径（2026-12-15）：**视频等大文件必须用网盘自带的离线下载**
+（115 `clouddownload_task_add_url`；夸克无离线则用 `saveas` 转存），
+**不要先下到本地再往懒猫挂载目录写** —— 那等于同一份数据走两趟，
+既占本地带宽又占磁盘，纯属绕路。
+
+⇒ 🔴🔴 **元数据全部在本地，一个字节也不往网盘写** ——
+包括 **nfo / 海报 / 背景图 / 字幕 / 弹幕 xml / strm**，全部在**本地**媒体库目录。
+网盘只存**视频本体**，别无其他。
+⇒ 所以「往挂载写小文件」**这个场景根本不存在**。不要再提、不要再给它留例外。
+这是「元数据全本地、避免大量占用网盘 API」这条规则的**直接推论**，
+不是另一条可选方案；把它写成「挂载直写只留给小文件」等于推翻已定方案。
+⚠️ 离线下载需要网盘登录态；115 登录**优先非 web 端**（见下一节）。
+
+### 🔴 115 登录要用非 web 端，否则被用户自己的浏览器顶掉
+
+115 **每个 app 端有独立会话槽**。`login.py --app` 支持 10 个：
+`web / android / ios / linux / mac / windows / tv / alipaymini / wechatmini / qandroid`
+（脚本默认 `tv`）。
+- 🔴 `web` 与用户浏览器**共用会话槽** ⇒ 用户在网页一登录就把 agent 顶掉，
+  表现为 `user_info` 仍通、但 `fs_search` / 离线接口报 **`errNo 990001 登录超时`**。
+- ⇒ **用 `tv` / `alipaymini` / `wechatmini` 等独立槽**，用户正常用手机和浏览器都不影响。
+- 出码：`./.venv/bin/python scripts/login.py --app tv --no-open --qr-path <共享目录/新文件名.png> --timeout 300`
+- 🔴🔴 **脚本原本把 token 接口写死成 `web`**（`TOKEN_URL=.../api/1.0/web/1.0/token/`），
+  `--app` 只作用于最后换 cookie 的 `passportapi.../app/1.0/{app}/...`。
+  后果：**二维码仍以 web 身份创建，App 扫出来还是提示「登录网页版」、照样会被顶掉**。
+  修法（已打）：把 token 与二维码图片两个 URL 都参数化：
+  ```python
+  token_url = f"https://qrcodeapi.115.com/api/1.0/{app}/1.0/token/"
+  qr_url    = f"https://qrcodeapi.115.com/api/1.0/{app}/1.0/qrcode?uid={quote(uid)}"
+  ```
+  各端 token 接口均实测可用（web/tv/alipaymini/wechatmini/android 均 `state:true`）。
+  重装技能会把这两行改回去，需重新应用。
+- ✅ **tv 端实测完全可用**：扫码后 `fs_search` 命中、离线任务接口正常（配额 2955/3000）。
+  ⇒ `lib.py` 的「文件接口必须用 web」是作者假设，**不成立**。
+- 登录成功唯一标志＝`~/.115-cookies` mtime 更新且非空；扫码后必须**实测 `fs_search`**
+  确认该端能用于文件接口（`lib.py` 的 `FILE_LOGIN_HINT` 只是作者假设，不代表别的端不行）。
+
+### 🔴🔴 115 挂载能力边界（只用于**读**，不要往里写）
+
+切勿把「115 API 需要 cookie」误推成「读不了 115 里的文件」——**两条独立通道**。
+`/lzcapp/document/.remotefs/115-115-cloud-drive/...` 是 **`drwxrwxrwx` fuseblk**，实测：
+
+| 操作 | 挂载直写 | 需 115 登录？ |
+|---|---|---|
+| 读 / `ls` / `ffprobe` | ✅ | **不需要** |
+| **创建文件 / 覆写 / `mkdir -p`** | ✅ | **不需要** |
+| 改名 / 移动（`mv`、`os.rename`） | ❌ | 需要（API 或 OpenList）|
+| 删除（`rm`） | ❌ **返回 0 但文件还在（假成功）** | 需要 |
+
+⭐ 曾实测「从小雅 `/d/` 直链边下边写进 115 挂载」20,971,520 B / 2.4s = 8.44 MiB/s，
+字节回读一致 —— **只证明挂载可写，不是生产路线**。
+🔴 **这条路已废弃**：大文件走离线下载，元数据在本地 ⇒ **没有任何往挂载写的场景**。
+挂载只用来 **`ls` / 读 / `ffprobe` / 字节数核对**（这些不需 cookie，很有用）。
+⚠️ `filedrop_move` 对 `.remotefs` 报 `mkdir /lzcapp/document/.remotefs: file exists`，
+也写不了 ⇒ 删/改/移一律走 **115 API**（`fs_move` / `fs_rename` / `fs_delete`）。
+🔴 **不要在网盘上建探针文件**：挂载上建的自己删不掉（`rm` 假成功），
+会留在库里被扫到，还得额外走 API 清理。要探针就建在**本地**或**回收站**。
+
+## ✅✅ 占位 strm 可播的正解：用户自建 OpenList 的**免密分享直链**
+
+2026-12-15 端到端实测打通，这是上万占位 strm 不可播的解药。
+
+**三步拿到 URL**（OpenList v4.2.10，`https://alist.zcc.rs`）：
+1. 🔴 **分享 ID 当「路径」传给 `fs/list`**，不是调 `/api/share/get`（后者对游客返 401，
+   我据此误判「分享必须登录」并被用户当场纠正）：
+   `POST /api/fs/list {"path":"/@s/<分享ID>"}` → **200**，逐层下钻同样用 `/@s/<id>/子路径`。
+2. `POST /api/fs/get {"path":"/@s/<id>/…/xxx.mkv"}` → `raw_url` 形如
+   **`https://alist.zcc.rs/sd/<分享ID>/<URL编码路径>`**，`sign` 为空（免密分享不需签名）。
+3. 把这个 https URL 写进 strm → **全局扫库** → 定向刷新该条目 → 可播。
+
+**实测铁证**（青之箱 S02E01，指向 115 真片）：
+```
+定向刷新后 RT=14260080000 → 23.8 分钟，DP=True DS=True TC=True
+JF /Videos/{id}/stream?static=true → HTTP 206，262144 B，魔数 1a45dfa3
+Content-Range: bytes 0-262143/812628089   ← 812MB 真片全长
+```
+速度：经标准 CONNECT 代理 **14.1 MiB/s**；同网段容器（aios）**直连即通**。
+
+## 🔴🔴 Jellyfin 12.x 的 Web 是 React 重写版，路由没有 .html 后缀 —— 自动登录会「丢失」
+
+给 Jellyfin 做的 LPK 靠 `application.injects` 的 `builtin://simple-inject-password`
+自动填登录页账号密码；`when` 写的是旧 hash 路由，升到 12.x 后**全部失配**，
+商店审核直接驳回「**自动登录丢失**」（实测审核单 25388）。
+
+实测（Jellyfin 12.4.0，main.bundle 520KB）：
+- `login.html` 在 main bundle 里 **0 次引用**；路由表变 `path:"login"` / `path:"wizard"` / `path:"userprofile"`，
+  **全部不再带 .html 后缀**。
+- 真实登录页地址：`/web/#/login?serverid=<id>&url=%2Fhome`。
+- ⇒ `when` 必须改成 `/web/*#/login*` + `/web/*#/wizard*`（userprofile 同理去 `.html`）。
+- ✅ **输入框选择器没变**：`#txtManualName` / `#txtManualPassword` / `.manualLoginForm`
+  在 login chunk（`session-login-index-html.<hash>.chunk.js`）里依然存在。
+
+定位手法（比盲猜快得多）：
+1. `GET /web/index.html` → 拿 `<script>` 列当；`GET /web/main.*.bundle.js` 搜 `path:"…"` 拿整张路由表。
+2. chunk 文件名得从 `runtime.bundle.js` 算：`s.u` 里有 id→名字表 + id→hash 表，
+   拼成 `<名字>.<hash>.chunk.js`（不是 `<id>.chunk.js`，那样 404）。
+3. 更直接：**用浏览器打开登录页读 `location.href`**（免登录访问即会重定向到登录页）。
+   ⚠️ `browser_exec` 里 `os.chdir` 无效、`load_cfg()` 可能拿到空 `base` ⇒ 直接硬写 host。
+
+改写 LPK 时记得：build 脚本要能**重复生成**这个修复（改 build.py 的替换逻辑，不改 build/ 产物），
+否则重跑一次 build 就把修复冲掉了。
+
+## ⭐ 点播目录里的小 mp4 是「占位卡」不是坏文件
+
+`新番点播` 下有一千多个 **32KB / 8 秒**的 mp4（实测 1101 个在当季 + 27 个在下一季）。
+它们是 `scripts/vod_placeholder.py` 故意造的**点播占位卡**（播放即由 `vod_watcher.py`
+触发离线下载），**不是假 stub 也不是 bug** —— 普查时不要当坏文件清掉。
+判别：`ffprobe` 有 `duration≈8s`、体积 30–65KB、文件名按 `SxxExx` 规范。
+⚠️ 旧写法（本地路径占位 strm）才会被 JF 忽略而不可播；能播的叫占位卡。
+
+## 🔴🔴 判可播只认「真去拉流」，`RunTimeTicks` 会骗人
+
+批量把占位 strm 改成远程 URL 后，**扫库/定向刷新都可能不回填 `RunTimeTicks`**
+（日志只见 `File changed, pruning extracted data`，没有 ffprobe 行），
+于是 `RT=None`、`MediaSources` 为空，看起来「没生效」。
+**但实际已经能播**。2026-12-15 实测 120 条改写后 RT 全 None，
+而逐条 `GET /Videos/{id}/stream?static=true` + `Range: bytes=0-32767`
+全部 **HTTP 206 + 真视频魔数 + 真实全长**（532MB / 2.4GB / 1.4GB…）。
+
+⇒ **验收判据**：`HTTP 206` 且魔数 ∈ {`1a45dfa3`=MKV, `ftyp`=MP4} 且
+`Content-Range` 的全长 > 1MB。**别只看 MKV**——网盘里大量 MP4（`ftypisom`），
+只认 MKV 会把好文件误判成失败。
+⇒ RT 缺失只影响时长显示，不影响播放；不要为了 RT 反复触发全库扫库。
+
+### 🔴 三个必踩的坑
+1. **路径式代理 `/proxy/1/<url>` 会把 `%20`/`%7B` 改写掉** ⇒ OpenList 报
+   `500 failed get sharing link`。**必须用标准 CONNECT 代理 `curl -x http://user:pw@host:port`**。
+   我曾因此误判「免密直链不可用」，还去试双重编码/cookie jar/加 sign，全是无效弯路。
+2. **先改 strm 再扫库**。条目虽然早已存在（`File changed, pruning extracted data`），
+   但旧内容是本地路径时 JF 直接丢弃、不会去试 URL。
+3. 🔴 **按名字 `SearchTerm` 搜不到这些条目**（索引问题），会误判「没入库」。
+   正确查法：`/Items?ParentId=<SeriesId>&Recursive=true&IncludeItemTypes=Episode&userId=`。
+   实测搜「青之箱」只返回 115 的 10 集，而本地系列下实际有 **12 条 strm 条目**。
+
+⚠️ `alist.zcc.rs` 只解析到 IPv6 ULA `fc03:…`（= `<box-domain>`），
+agent 容器直连不通；同网段的 Jellyfin/aios 可直连。测连通性要在**同网段实例**上做。
+
 ## References
 - `references/quality-criteria.md` — how to judge quality (4K-restored/clean/10bit/HDR/bitrate).
 - `references/naming-and-structure.md` — scraper-friendly layout + Extras/.ignore.
@@ -178,6 +344,40 @@ Non-negotiables (all learned the hard way — full detail in
   与 `Size` 都是真实值 ⇒ 文件没问题，是 profile 声明问题。
   `DirectPlayProfiles` 索性不写 VideoCodec/AudioCodec（空＝全接受）最稳。
 - 远程挂载会自己掉（agent 侧 `ls` 也空），此时加网盘路径返 404；不是自己改坏了。
+
+### 🔴🔴 `TranscodingProfiles: []` 会把 10bit HEVC 全判「不可播」——这是最常见的假阴
+
+只声明 `DirectPlayProfiles` 而把 `TranscodingProfiles` 留空，等于告诉服务端
+**禁止转码**。于是 **HEVC Main10（10bit）+ FLAC** 的压制版一律
+`DP=False / DS=False / SupportsTranscoding=False`，看起来像「文件坏了」。
+而**动漫优先 10bit 正是画质偏好**，这类文件本来就该走转码 ⇒ 用这种 profile
+验收必然得出「大部分不可播」的错误结论（实测 28 条抽样只有 9 条 True）。
+
+辨别特征：`DP=False` 但 **`RunTimeTicks` 与 `Size` 都是真实值** ⇒ 文件读得到，
+是 profile 声明问题。对照实验一眼看穿：
+
+| 文件 | 容器 | 视频 | 音频 | 精简 profile |
+|---|---|---|---|---|
+| 灵笼 | mp4 | hevc Main **8bit** | aac | DP=True |
+| 鬼灭之刃 | mkv | hevc **Main 10** | **flac** | DP=False |
+
+正确 profile 必须带转码档：
+```python
+"TranscodingProfiles": [{"Container":"ts","Type":"Video","VideoCodec":"h264",
+                        "AudioCodec":"aac","Context":"Streaming",
+                        "Protocol":"hls","BreakOnNonKeyFrames":True}]
+```
+补上后同样 4 部全部 `SupportsTranscoding=True` 且生成 `TranscodingUrl`。
+
+**决定性验收＝真去拉转码分片**（`SupportsTranscoding=True` 本身仍只是「计划可行」）：
+1. `POST /Items/{id}/PlaybackInfo` 取 `MediaSources[0].TranscodingUrl`（形如 `/videos/<id>/master.m3u8?…`）
+2. GET master → 取第一个非 `#` 行得 `main.m3u8?…`
+3. GET variant → 数分片（整集实测 474 个）
+4. GET 首个 `.ts` → **HTTP 200 + 首字节 `0x47`（MPEG-TS 同步字节）** 才算真能播
+
+🔴 **相对 URL 必须 `urljoin` 到上一级目录**：`main.m3u8` 是相对 `/videos/<id>/` 的，
+直接 `host + "/" + sub` 会拼成 `host/main.m3u8` → **404**，极易误判成「转码失败」。
+每级都用 `urljoin(上一级的 resp.geturl(), 下一行)`。
 
 ## 🔴 扫库卡顿的头号元凶：弹幕插件的自动联网搜索
 扫库慢得离谱时，**先读服务端日志尾部按组件计数**，不要一上来就怪网盘：
