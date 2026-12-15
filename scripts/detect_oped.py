@@ -8,10 +8,18 @@
 🔴 缓存键必须用 md5 等稳定哈希，不能用内置 hash()（每进程随机化 ⇒ 跨运行永不命中）。
 用法：APPLY=1 python detect_oped.py     # ONLY=关键词 限定剧；FORCE=1 强制重算
 """
-import os, sys, glob, json, time, struct, hashlib, subprocess, collections, urllib.parse
+import os, sys, glob, json, time, struct, hashlib, subprocess, collections, urllib.parse, fcntl
 
 sys.path.insert(0, "~/.hermes/skills/personal-media/scripts")
 from jellyfin_client import Jellyfin
+
+# 文件锁：避免 cron 与手动跑并发写 state（后者会丢更新）
+_LOCK = open("~/.hermes/state/.oped.lock", "w")
+try:
+    fcntl.flock(_LOCK, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    print("另一个检测进程在跑，本次退出", flush=True)
+    sys.exit(0)
 
 APPLY = os.environ.get("APPLY") == "1"
 ONLY = os.environ.get("ONLY")
