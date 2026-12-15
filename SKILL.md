@@ -348,6 +348,58 @@ agent 侧真实路径是 `/lzcapp/document/<共享目录>/…`。
 验收口径：**查「当前库里还有没有名单上的作品」**，而不是数回收站有多少
 （回收目录可能是英文名，按中文名匹配会严重少算）。
 
+## 🔴🔴 换库路径后必须跑「全局扫库」，定向刷新不会 prune 旧条目
+
+把库路径从本地 strm 目录切到网盘真视频目录后：
+- `POST /Items/{libraryId}/Refresh`（定向刷新）**只更新已有条目，不会删掉指向旧 strm 的集**。
+  实测等 7 分钟 `RunTimeTicks` 仍全 None，`Fields=Path` 一看全还是 `.strm`。
+- 必须 `POST /ScheduledTasks/Running/{扫描媒体库的Id}`（**全局**扫库）才会 prune。
+  实测电视剧 12 集立刻变成 12/12 RT 有值 + 全部指向 `.mkv` + `DP/DS=True`。
+- ⚠️ **切路径与触发扫库不能交错**：若上一轮全局扫库仍 Running 时改了另一个库的路径，
+  那个库本轮不会被重扫 ⇒ 必须等 Idle 后再触发一次。
+- 本地 strm 目录**原样留着当备份**即可（零数据删除），只要它不在任何库路径下就不再被扫。
+- 完工判据仍是 `State==Idle` 或计数连续多轮不变；网盘 FUSE 上逐个 probe 很慢
+  （实测 1016 集要几十分钟，计数 40→43→64→126 稳步涨是正常的，别当卡死）。
+
+## 🔴 播放不通会连带拖死弹幕与片头片尾，别当三个独立故障
+
+`RunTimeTicks=None`（读不到视频）时：
+- 弹幕匹配扫描**卡在个位数百分比**爬不动；
+- 媒体分段扫描**Completed 但 0 个分段**（无法做音频指纹）。
+
+⇒ 先修播放。实测播放一通，弹幕插件立刻自行恢复，日志出现
+`[bilibili] 成功匹配` + `弹幕下载成功`（累计 834 条）。不要先去调插件配置。
+
+## 🔴 Jellyfin 12.x 日志端点变了
+
+- 列表：`GET /System/Logs`（**`/Logs` 返 404**）。
+- 下载：`GET /System/Logs/Log?name=<log_YYYYMMDD_NNN.log>`，
+  **必须带 `Authorization: MediaBrowser …, Token="…"` 头**；
+  只用 `?api_key=` 查询参数会 **401**（与 `/Items` 不同）。
+- `/System/Logs/<name>` 是 404，别猜。
+- 异常续行（`MediaBrowser.Common.FfmpegException: …`）**没有时间戳**，
+  按时间过滤要先定位它上面那条 `[ERR]` 行，否则会把历史错误全算成新增。
+
+## 🔴 成人过滤必须叠加 AniList `isAdult`，只看 genres 会漏僧侣档
+
+ComicFesta「僧侣档」短篇在 AniList 上 genres 只有 `Ecchi/Comedy`，
+但 **`isAdult=True`** ⇒ 只按「genres 含 Hentai」会漏。
+判定改为 **genres 含 Hentai **或** `isAdult=True`** 即排除。
+简介里出现 `complete edition with explicit scenes` / `Comic Festa Anime Zone`
+是同一类作品的铁证。注意同系列的**电视删减版**可能 `isAdult=False`，
+这类边界作品交用户决定，不自行删除。
+
+## 🔴 夸克网盘 FUSE 不支持 rename，改名必须走官方 CLI
+
+- 挂载上 `os.rename` **同目录改名与跨目录移动都返回 `Errno 22`**；
+  `mv` 报「不能移动到自身的子目录」（FUSE stat 误判）。
+- 官方 CLI 有 `rename` / `rename-revert`（`renameFilesBatch` → `/open/v1/file/rename/batch`），
+  `rename --items-file <json>` 批量改名并返回 **batch_id，可整批撤销**。
+- ⚠️ `help` 首屏会截断，**必须 `help | tail`** 看全，否则会误判「没有 rename」。
+- 回读优先用挂载 `ls`（`browse --all` 对 170 个目录分页会超时）。
+- 动手前先证「CLI 授权账号 == 挂载账号」：`browse --parent-fid 0` 与挂载根目录
+  逐项比对，全一致才写。
+
 ## 🔴 Bangumi 必须直连，走代理会超时
 
 `api.bgm.tv` 经实例代理稳定超时（25s/20s/15s 全失败），**直连 200、约 2 秒**。

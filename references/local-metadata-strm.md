@@ -240,6 +240,19 @@ Jellyfin 接受 strm 且 `SupportsDirectPlay=True` **不代表 URL 可达**（�
 **规则**：strm 内容拼 `http://169.254.107.18:8080/dav/1/.remotefs/115-115-cloud-drive/<媒体根>/视频/<路径>.mkv`，路径按段 `quote`（保留 `/`），凭据从环境变量 `DAV_PW` 读、不写死。
 **为什么**：文件路径 strm 被 Jellyfin 报 `Ignoring invalid or non-remote .strm path`（DirectPlay=False 不可播）；而这种 http 直链实测 `PlaybackInfo` 返回 `SupportsDirectPlay=True`、`SupportsDirectStream=True`。`vod_strm.py` 已按此实现（`dav_url()`）。
 
+> 🔴🔴 **2026-12-15 晚更正：上面「已实测可播」是假阳性，WebDAV 直链方案实际不可播。**
+> 当时的「实测」只看了 `PlaybackInfo` 元数据（正是 §11 警告的陷阱）。看门狗当晚做了真实播放验证：
+> ① 所有 strm 条目 `Container=strm`、`MediaStreams=[]`、`RunTimeTicks=None`、DP/DS=False（青之箱与对照组好想告诉你一致）；
+> ② 触发真实转码后 ffmpeg 日志：`Connection to tcp://169.254.107.18:8080 failed: Connection timed out`（复现 8 次）——
+> **Jellyfin 容器根本路由不到 agent 侧的 link-local WebDAV 地址**（agent 容器自己 curl 是 200/206/207，网络命名空间不同）；
+> ③ 在 URL 里嵌 Basic 凭据也无效（TCP 层就超时，与 401 无关）；
+> ④ 在 agent 容器（100.64.0.10）起 HTTP 探针做中继测试：Jellyfin 的 ffmpeg 同样 `Connection timed out`，
+> 探针服务器没收到任何请求 ⇒ **Jellyfin 也到不了 agent 容器，agent 侧中继方案不可行**。
+> ⑤ Jellyfin 有公网出口（弹幕插件能连 B站拿 412）⇒ 可行的 strm 修复方向是**公网可达的 HTTP 文件服务**
+> （如用户的 AList `alist.zcc.rs` 签名直链），或按 SKILL.md 主口径**把真实视频库指回网盘 FUSE 目录**
+> （注意：换库路径会清空合集引用；且 §12.6 记录过远端目录拖死扫库的问题，需权衡）。
+> **教训：判可播必须触发真实转码/拉流并读 FFmpeg.Transcode-*.log，PlaybackInfo 的 DP=True 一律不算数。**
+
 ### 12.1 季度目录 = 库根目录
 **规则**：每个季度目录本身就是一个 Jellyfin 库的根目录（一季度一库），点播所有季度子目录必须都在同一个点播根目录之内（用户硬要求）。
 **为什么**：季度即库根才能让每季独立扫库/独立展示，且统一根目录便于整体管理与迁移。
