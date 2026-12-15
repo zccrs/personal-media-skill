@@ -771,3 +771,15 @@ JF 报它们 `h264/8bit` 是占位卡的真实流信息，**不是画质问题**
   `Value cannot be null. (Parameter 'source')`**，且刷新不会从 nfo 补回来。
 - **Emby 无可注入的片段 API**（`/Items/{id}/MediaSegments` 等均 404），
   其片头片尾依赖 Premiere 版自分析 ⇒ OP/ED 目前只在 Jellyfin 侧可用。
+
+### 「已点亮但未登记追番」是真实缺口（2026-12-16 补）
+
+点亮 ≠ 追番：strm 指向真视频只说明这一集能播，**不登记就不会追新集**。
+`scripts/register_lit.py` 按 `vod_unfollowed.json` 把已点亮未登记的作品补进
+`state/vod_follow.json`（只加登记，不补片、不删占位）。
+
+- 追番季取 `max(seasons)`（老季已完结，追新集只关心最新季）。
+- `downloaded` 必须预填已有集，否则每轮重复提交离线。
+  ⚠️ 真视频可能在**动漫库**而点播库是占位 ⇒ 三个库都要扫，
+  且目录名要用 `stem + "*"` 通配（动漫库带 `{tmdb-ID}` 后缀，点播库不带）。
+- `vod_newep.py` 靠 `name`/`tmdb_id` 匹配分享目录，登记时这两个字段必须准确。
