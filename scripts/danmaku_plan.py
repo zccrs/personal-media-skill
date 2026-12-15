@@ -82,8 +82,11 @@ def main():
         if not os.path.isdir(sdir):
             print(f"⚠️ 目录不存在: {sdir}")
             continue
+        # ⭐ 必须把 .strm 也算作「视频」：strm 媒体库里视频本体在网盘，
+        #    但弹幕 xml 是本地元数据，就放在 strm 旁边同名 .xml。
+        #    只认 .mkv/.mp4 会让整个 strm 库「本地0视频」，弹幕全配不上。
         vids = [f for f in sorted(os.listdir(sdir))
-                if f.lower().endswith((".mkv", ".mp4"))]
+                if f.lower().endswith((".mkv", ".mp4", ".strm"))]
         print(f"\n=== 本地季 {lidx} ↔ B站 {sid} ({res.get('title')}) "
               f"本地{len(vids)}视频 / B站{len(beps)}条目 ===")
 

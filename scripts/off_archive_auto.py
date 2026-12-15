@@ -18,7 +18,7 @@ LOG = os.path.expanduser("~/.hermes/cache/scratch/off_archive_auto.log")
 LIB = {"anime": "/<媒体根>/视频/动漫", "tv": "/<媒体根>/视频/电视剧",
        "movie": "/<媒体根>/视频/电影"}
 RECY = 3583216691355584212   # 115 回收站，搜索命中要排除
-MOUNT = "/lzcapp/document/.remotefs/115-115-cloud-drive"  # agent 侧挂载根
+MOUNT = "/lzcapp/document/.remotefs/"  # agent 侧挂载根
 
 
 def log(m):

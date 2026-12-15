@@ -12,7 +12,7 @@ import time
 sys.path.insert(0, os.path.expanduser("~/.hermes/skills/personal-media/scripts"))
 import mikan  # noqa: E402
 
-DEST = ("/lzcapp/document/.remotefs/QuarkUC-quark-uc-cloud-drive"
+DEST = ("/lzcapp/document/.remotefs/"
         "/<媒体根>/视频/新番点播")
 WORK = os.path.expanduser("~/.hermes/workspace/video_library_reorg")
 LOG = os.path.expanduser("~/.hermes/state/vod_poster_progress.json")

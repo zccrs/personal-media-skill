@@ -6,7 +6,7 @@ MediaSources.Protocol='Http'，播放时会跟随 302 —— 这正是小雅 ali
 所以不再需要占位卡 mp4。
 
 .strm 内容是懒猫 WebDAV 的 HTTP 直链（实测 SupportsDirectPlay=True）：
-  http://169.254.107.18:8080/dav/1/.remotefs/115-115-cloud-drive/<媒体根>/视频/<路径>.mkv
+  http://169.254.107.18:8080/dav/1/.remotefs//<媒体根>/视频/<路径>.mkv
 文件下载到位后即可播；凭据从环境变量 DAV_USER / DAV_PW 读，不写死。
 （旧方案「strm 拼网盘文件路径」已实测不可播：Jellyfin 报
  Ignoring invalid or non-remote .strm path，DirectPlay=False。）
@@ -32,11 +32,11 @@ WORK = os.path.expanduser("~/.hermes/workspace/video_library_reorg")
 # 🔴 Jellyfin 的 strm 只认远程 URL：写本地/网盘文件路径会被
 #    「Ignoring invalid or non-remote .strm path」忽略，DirectPlay=False 不可播。
 # 实测可用形式（PlaybackInfo 返回 SupportsDirectPlay=True / DirectStream=True）：
-#   http://169.254.107.18:8080/dav/1/.remotefs/115-115-cloud-drive/<媒体根>/视频/<路径>.mkv
+#   http://169.254.107.18:8080/dav/1/.remotefs//<媒体根>/视频/<路径>.mkv
 # 路径按段 URL 编码（quote，保留 /）。凭据只从环境变量读，绝不写死在代码里。
 DAV_BASE = os.environ.get("VOD_DAV_BASE", "http://169.254.107.18:8080/dav/1")
 DAV_ROOT = os.environ.get(
-    "VOD_DAV_ROOT", "/.remotefs/115-115-cloud-drive/<媒体根>/视频/动漫")
+    "VOD_DAV_ROOT", "/.remotefs//<媒体根>/视频/动漫")
 DAV_USER = os.environ.get("DAV_USER", "")
 DAV_PW = os.environ.get("DAV_PW", "")  # 为空则拼不带凭据的直链
 

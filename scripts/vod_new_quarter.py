@@ -20,8 +20,8 @@ import jellyfin_client as J
 from content_filter import ContentFilter
 
 APPLY = "--apply" in sys.argv
-VOD_AGENT = "/lzcapp/document/<共享目录>/媒体库/新番点播"
-VOD_JF = "/lzcapp/document/<user>/<共享目录>/媒体库/新番点播"
+VOD_AGENT = "/lzcapp/document//媒体库/新番点播"
+VOD_JF = "/lzcapp/document/<user>//媒体库/新番点播"
 SCRATCH = os.path.expanduser("~/.hermes/cache/scratch")
 PY = os.path.expanduser("~/.local/share/hermes-agent/venv/bin/python")
 SEASONS = [("WINTER", "冬", 1), ("SPRING", "春", 4), ("SUMMER", "夏", 7), ("FALL", "秋", 10)]

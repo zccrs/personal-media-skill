@@ -43,7 +43,7 @@ RunTimeTicks=None  Size=152      ← 这是 strm 文件自身大小，不是视�
 只有 `.remotefs/` 子目录才是各网盘的远程 FUSE。
 
 ```
-/lzcapp/document/<共享目录>/…            ← 本地盘，读写零网盘 API
+/lzcapp/document//…            ← 本地盘，读写零网盘 API
 /lzcapp/document/.remotefs/QuarkUC-…/…    ← 夸克远程
 /lzcapp/document/.remotefs/115-…/…        ← 115 远程
 ```
@@ -64,7 +64,7 @@ GET /Environment/Drives
 
 | agent 写入 | Jellyfin 读取 |
 |---|---|
-| `/lzcapp/document/<共享目录>/…` | `/lzcapp/document/<user>/<共享目录>/…` |
+| `/lzcapp/document//…` | `/lzcapp/document/<user>//…` |
 | `/lzcapp/document/.remotefs/<drive>/…` | `/lzcapp/media/RemoteFS/<user>/<drive>/…` |
 
 **Jellyfin 侧多一层用户名目录**（`<user>`）。直接拿 agent 路径去查会 `HTTP 404 Error processing request.`——
@@ -72,7 +72,7 @@ GET /Environment/Drives
 
 ## 3. 迁移做法
 
-本地建库根 `…/<共享目录>/媒体库/<分类>/`，每部剧：
+本地建库根 `…//媒体库/<分类>/`，每部剧：
 
 - `tvshow.nfo` / `season.nfo`：**标题与简介取 Jellyfin 当前值**，不要复制网盘旧 nfo
   （否则会把已中文化的标题改回英文）。写 `<lockdata>true</lockdata>` 锁住。
@@ -238,7 +238,7 @@ Jellyfin 接受 strm 且 `SupportsDirectPlay=True` **不代表 URL 可达**（�
 ## 12. 本轮点播库改造教训（2026-12-15，每条一句话规则 + 为什么）
 
 ### 12.0 ❌ 已废弃：懒猫 WebDAV HTTP 直链（曾误记为「已实测可播」）
-**原方案**：strm 内容拼 `http://169.254.107.18:8080/dav/1/.remotefs/115-115-cloud-drive/<媒体根>/视频/<路径>.mkv`，路径按段 `quote`（保留 `/`），凭据从环境变量 `DAV_PW` 读、不写死。
+**原方案**：strm 内容拼 `http://169.254.107.18:8080/dav/1/.remotefs//<媒体根>/视频/<路径>.mkv`，路径按段 `quote`（保留 `/`），凭据从环境变量 `DAV_PW` 读、不写死。
 **为什么废弃**：见下方更正块——Jellyfin 容器路由不到该 link-local 地址，TCP 层就超时。`vod_strm.py` 的 `dav_url()` 保留但**不要用它生成生产 strm**。
 
 > 🔴🔴 **2026-12-15 晚更正：上面「已实测可播」是假阳性，WebDAV 直链方案实际不可播。**

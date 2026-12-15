@@ -189,7 +189,7 @@ Non-negotiables (all learned the hard way — full detail in
 ### 🔴🔴 115 挂载能力边界（只用于**读**，不要往里写）
 
 切勿把「115 API 需要 cookie」误推成「读不了 115 里的文件」——**两条独立通道**。
-`/lzcapp/document/.remotefs/115-115-cloud-drive/...` 是 **`drwxrwxrwx` fuseblk**，实测：
+`/lzcapp/document/.remotefs//...` 是 **`drwxrwxrwx` fuseblk**，实测：
 
 | 操作 | 挂载直写 | 需 115 登录？ |
 |---|---|---|
@@ -207,9 +207,26 @@ Non-negotiables (all learned the hard way — full detail in
 🔴 **不要在网盘上建探针文件**：挂载上建的自己删不掉（`rm` 假成功），
 会留在库里被扫到，还得额外走 API 清理。要探针就建在**本地**或**回收站**。
 
-## ✅✅ 占位 strm 可播的正解：用户自建 OpenList 的**免密分享直链**
+## 🔴🔴 点播占位是**设计**，不是缺陷 —— 永远不要「批量补片」
 
-2026-12-15 端到端实测打通，这是上万占位 strm 不可播的解药。
+用户原话：**「为啥25570条占位要补片？我说了这些是我添加为喜爱时再下载视频，日常没有视频。」**
+
+点播库（`新番点播`）的定位是**全量目录超集**：条目常年在、**日常没有视频本体**。
+只有用户**点❤收藏**（或播放占位卡）时才去取那一部的片源：
+
+| 触发器 | 脚本 | 判据 |
+|---|---|---|
+| 收藏即追番 | `~/.hermes/scripts/vod_follow_tick.sh` | SenPlayer 点❤ → 选最优片源 → 115离线 → 归位改名 → 定向扫库 |
+| 播放触发 | `~/.hermes/scripts/vod_watch.sh` → `vod_watcher.py` | 播放了占位条目 |
+
+⇒ **「25570 条占位无片源」不是待办、不是缺口、不是故障**，是正常状态。
+把它列进「待做/需离线补源」是错的（2026-12-15 我犯过，被用户当场纠正）。
+两个 cron 都是事件驱动，**没有任何批量补片入口**，也不许加。
+
+## ✅✅ 免密分享直链：给**已在网盘**的片子点亮 strm（零下载）
+
+2026-12-15 端到端实测打通。用途**只有一个**：网盘上**已经有**这部片子时，
+把对应 strm 指向它，省掉一次下载。**不是**用来给两万占位「补片」的。
 
 **三步拿到 URL**（OpenList v4.2.10，`https://alist.zcc.rs`）：
 1. 🔴 **分享 ID 当「路径」传给 `fs/list`**，不是调 `/api/share/get`（后者对游客返 401，
@@ -307,7 +324,35 @@ agent 容器直连不通；同网段的 Jellyfin/aios 可直连。测连通性�
 - 切库路径：`POST /Library/VirtualFolders/Paths` 的 **body 必须带 `Name`，且 body 的 Name
   才是目标库**（写错会静默加到别的库，返 204）；先加后删，全库回读 `Locations`。
 - 本地 nfo 的标题/简介取 **Jellyfin 当前值**，否则会把已中文化的标题改回英文。
+- 🔴🔴 **JF 与 Emby 的网盘挂载前缀不同**：JF 是 `/lzcapp/document/<user>//…`
+  （**带 <user>**），Emby 是 `/lzcapp/document//…`（不带）。
+  给 JF 写 Emby 的路径 ⇒ 路径在它容器里不存在 ⇒ **库扫成 0 条目**（HTTP 全 204，不报错）。
+  改路径前先 `GET /Library/VirtualFolders` 看**同服务器其它正常库**用的前缀，照抄。
+- 🔴🔴 **JF 不认「季度」这一层目录**：本地三大库是 `<类>/<季度>/<作品>/Season NN`，
+  比网盘多一层 ⇒ JF 把**季度目录当剧名**（出现「2016年-春季番」这种 Series）。
+  **Emby 能正确穿透，JF 不能**。解法：把**每个季度子目录各加为一条库路径**
+  （一个库可挂多条），JF 就看到 `<作品>/Season NN` 了。实测动漫 17 条路径 → 20 部剧名正确。
+  点播库天生无此问题，因为它的库路径本来就指到季度目录。
+- ⚠️ `POST /Library/VirtualFolders/LibraryOptions` 的 `PathInfos` 是**追加**不是替换 ⇒
+  加完新路径要显式 `DELETE .../Paths?name=&path=<旧>` 删掉旧的，再回读 `Locations`。
+- 🔴🔴 **JF 12.4 改库路径：`POST /Library/VirtualFolders/Paths` 返 404（路由不存在）**，
+  但 `DELETE /Library/VirtualFolders/Paths?name=&path=` **却返 204 成功** ⇒
+  照「先加后删」写脚本会**把库路径删空、内容全没**。实测踩过。
+  ✅ 正确做法：`GET /Library/VirtualFolders` 取该库的 `LibraryOptions`，
+  把 `PathInfos` 改成 `[{"Path": 新路径}]`，再
+  `POST /Library/VirtualFolders/LibraryOptions` body=`{"Id": <ItemId>, "LibraryOptions": lo}`
+  → **204**，回读 `Locations` 确认。这样还能保住刮削器设置。
+  ⭐ 铁律：**加路径必须回读确认成功，再删旧路径**；不能只看 HTTP 码就往下走。
 - 🔴 **换库路径会清空所有合集引用**（条目 ID 重建）⇒ 建组必须按名字重新解析 ID。
+  切之前先快照合集成员名字（`jf_boxset_snapshot.py`），并算「三大库作品 ∩ 合集成员」
+  评估影响面；若同名作品在别的库里另有副本，合集里仍会显示该标题，影响可忽略。
+- 🔴🔴 **多版本策略（2026-12-15 用户拍板）：默认不做多版本。**
+  追番/点播一律走 `quality.pick_best` **择优取一版**（干净4K修复 > 动漫10bit > 中字 >
+  可信组 > 分辨率 > 码率）。**不要**主动「把某番所有字幕组都下下来」——我提过这个方案，
+  用户明确否掉：「点播时多版本先不做，先用现在的方式选择最优的」。
+  ⭐ **但如果因为用户的明确要求，某部实际下载了多个版本，就保留多版本**，
+  不许去重、不许删旧版、不许合并成一版。此时按下面的命名规范让播放器能切换。
+  代码侧已确认：`vod_core.py` / `off_archive_auto.py` / `quality.py` **没有任何去重或删版逻辑**。
 - ⭐ **多版本必须两个文件在同一个 Season 文件夹**，命名 `<剧名> - S02E01 - <版本标签>.mkv`；
   跟网盘无关，跟 strm 无关。跳盘时用 **115 离线把另一版也拉到同一目录**（100 秒级），
   比跳盘搬运快得多。每版各配同名弹幕 `.xml`。
@@ -325,7 +370,7 @@ agent 容器直连不通；同网段的 Jellyfin/aios 可直连。测连通性�
 3. **`fs_search` 对刚改名的文件有索引延迟** ⇒ 回读会返回空、误判归位失败。
    搜索词还**不能带 `[`** 等符号（用「剧名 - SxxExx」）。
    铁律：搜索重试 3 次仍缺，就用 **agent 侧挂载路径**做权威核对（即时、字节精确）：
-   `/lzcapp/document/.remotefs/115-115-cloud-drive/<库路径>/<剧目录>/Season NN/`。
+   `/lzcapp/document/.remotefs//<库路径>/<剧目录>/Season NN/`。
    ⚠️ 路径视角：`/lzcapp/media/RemoteFS/<user>/...` 是 **Jellyfin 容器内**视角，
    agent 侧是 `/lzcapp/document/.remotefs/...`，JF 的 Path 多一层 `<user>` 要去掉。
 4. **重复目录合并而非删除**：把英文目录里的剧集 `fs_move`＋`fs_rename` 进中文目录，
@@ -490,8 +535,8 @@ Duel Masters LOST …       → 决斗大师 LOST ～忘却的太阳～
 - 判功能可用要看真实视频的片段：实测 `和山田Lv999 S1E1 Intro 38-128s / Outro 1277-1367s`。
 
 ## ⚠️ Jellyfin 返回的 Path 多一层用户名目录
-`/Items` 的 `Path` 形如 `/lzcapp/document/<user>/<共享目录>/…`，
-agent 侧真实路径是 `/lzcapp/document/<共享目录>/…`。
+`/Items` 的 `Path` 形如 `/lzcapp/document/<user>//…`，
+agent 侧真实路径是 `/lzcapp/document//…`。
 拿 Path 直接 `os.path.isdir()` 会全部判 False（脚本静默跑空、计划数 0）⇒
 读写本地文件前先 `.replace("/lzcapp/document/<user>/", "/lzcapp/document/")`。
 

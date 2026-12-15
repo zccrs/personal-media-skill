@@ -70,18 +70,22 @@ def score(c, prefs, is_anime=False):
     # 2. anime 10bit
     if is_anime and prefs.get("anime_prefer_10bit", True) and int(c.get("bit_depth") or 8) >= 10:
         s += 200_000; why.append("10bit")
-    # 3. chinese subs
+    # 3. chinese subs（要压过码率差，否则高码率无中字版会赢）
     if prefs.get("prefer_chinese_subs", True) and c.get("chinese_subs"):
-        s += 150_000; why.append("zh-sub")
+        s += 400_000; why.append("zh-sub")
     # 4. trusted group
     g = str(c.get("group", ""))
     if any(t.lower() in g.lower() for t in prefs.get("trusted_groups", [])):
         s += 80_000; why.append("trusted-group")
-    # 5. resolution then bitrate
-    s += px / 1000.0
+    # 5. 分辨率是**主导项**：直接用像素数。
+    #    1080p=2.07M、4K=8.29M，差 6.2M ≫ 10bit 的 200k
+    #    ⇒ 同分辨率内 10bit 稳赢；但 8bit 若高一档分辨率（"更多的领先"）仍能反超。
+    s += px
+    # 6. 码率：权重 20 ⇒ 8bit 要比 10bit 高出 10,000 kbps 以上才可能翻盘，
+    #    只是"码率更好些"翻不了（用户口径：同 1080p 动漫 10bit 优先）。
     br = float(c.get("bitrate_kbps") or 0)
     if prefs.get("highest_bitrate_tiebreak", True):
-        s += br / 10.0
+        s += br * float(prefs.get("bitrate_weight", 20))
     # HDR is a separate dimension, small bonus (not a quality ceiling)
     if c.get("hdr"):
         s += 5_000; why.append("HDR")
